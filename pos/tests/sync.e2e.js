@@ -43,6 +43,15 @@ const srv = http.createServer((q, r) => {
     fs.createReadStream(f).pipe(r);
   });
 });
+const FIXTURE = (() => { const P = (code, name, cat, unit, cost, price, stock) => ({ id: 'fx-' + code, code, name, cat, unit, cost, price, price2: 0, stock0: stock, stock, barcode: '', active: true });
+  return { v: 1, ledger: 1, catalogVer: 2, firstRun: true, settings: {}, seq: {}, partners: [], invoices: [], purchases: [], cash: [], checks: [], returns: [], staff: [], products: [
+  P('TOM01', 'Tôm hùm bông', 'Tôm', 'kg', 1500000, 1850000, 8), P('TOM02', 'Tôm sú sống', 'Tôm', 'kg', 380000, 480000, 15), P('TOM03', 'Tôm càng xanh', 'Tôm', 'kg', 320000, 420000, 12),
+  P('CUA01', 'Cua thịt Cà Mau', 'Cua – Ghẹ', 'kg', 450000, 580000, 10), P('CUA02', 'Ghẹ xanh', 'Cua – Ghẹ', 'kg', 400000, 520000, 9), P('CUA03', 'Cua hoàng đế', 'Cua – Ghẹ', 'kg', 2200000, 2700000, 4),
+  P('OC01', 'Ốc hương', 'Ốc – Ngao – Sò', 'kg', 300000, 390000, 14), P('OC02', 'Ngao trắng', 'Ốc – Ngao – Sò', 'kg', 35000, 55000, 40), P('OC03', 'Sò điệp', 'Ốc – Ngao – Sò', 'kg', 90000, 130000, 20),
+  P('OC04', 'Hàu sữa', 'Ốc – Ngao – Sò', 'con', 6000, 10000, 200), P('MUC01', 'Mực ống tươi', 'Mực – Cá', 'kg', 250000, 330000, 18), P('CA01', 'Cá song sống', 'Mực – Cá', 'kg', 330000, 420000, 10),
+  P('DL01', 'Tôm nõn đông lạnh', 'Đông lạnh', 'gói', 120000, 160000, 30), P('DL02', 'Chả mực Hạ Long', 'Đông lạnh', 'kg', 320000, 400000, 15), P('DV01', 'Hấp / sơ chế', 'Dịch vụ', 'lần', 0, 0, 0)] }; })();
+// Bộ test dùng danh sách hàng cố định để không phụ thuộc bảng giá thật của cửa hàng.
+const seed = ctx => ctx.addInitScript(fx => { if (!localStorage.getItem('akpos_v1')) localStorage.setItem('akpos_v1', JSON.stringify(fx)); }, FIXTURE);
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log('  ✓ ' + m); } else { fail++; console.log('  ✗ ' + m); } };
 const eq = (a, b, m) => ok(a === b || Math.abs(a - b) < 1e-6, `${m} (được ${a}, cần ${b})`);
@@ -51,7 +60,7 @@ const eq = (a, b, m) => ok(a === b || Math.abs(a - b) < 1e-6, `${m} (được ${
   await new Promise(r => srv.listen(0, r)); const BASE = `http://localhost:${srv.address().port}`;
   const b = await chromium.launch(); const errs = [];
   async function device(name) {
-    const ctx = await b.newContext({ viewport: { width: 1280, height: 800 } }); const p = await ctx.newPage();
+    const ctx = await b.newContext({ viewport: { width: 1280, height: 800 } }); await seed(ctx); const p = await ctx.newPage();
     p.on('pageerror', e => errs.push(name + ': ' + e.message)); p.on('dialog', d => d.accept());
     await p.goto(BASE + '/index.html'); await p.click('text=Bắt đầu bán hàng');
     p.ctx = ctx; p.db = (f, a) => p.evaluate(f, a); return p;

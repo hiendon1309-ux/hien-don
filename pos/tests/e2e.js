@@ -9,6 +9,15 @@ const srv = http.createServer((q, r) => {
   r.writeHead(200, { 'Content-Type': { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.png': 'image/png' }[path.extname(f)] || 'application/octet-stream' });
   fs.createReadStream(f).pipe(r);
 });
+const FIXTURE = (() => { const P = (code, name, cat, unit, cost, price, stock) => ({ id: 'fx-' + code, code, name, cat, unit, cost, price, price2: 0, stock0: stock, stock, barcode: '', active: true });
+  return { v: 1, ledger: 1, catalogVer: 2, firstRun: true, settings: {}, seq: {}, partners: [], invoices: [], purchases: [], cash: [], checks: [], returns: [], staff: [], products: [
+  P('TOM01', 'Tôm hùm bông', 'Tôm', 'kg', 1500000, 1850000, 8), P('TOM02', 'Tôm sú sống', 'Tôm', 'kg', 380000, 480000, 15), P('TOM03', 'Tôm càng xanh', 'Tôm', 'kg', 320000, 420000, 12),
+  P('CUA01', 'Cua thịt Cà Mau', 'Cua – Ghẹ', 'kg', 450000, 580000, 10), P('CUA02', 'Ghẹ xanh', 'Cua – Ghẹ', 'kg', 400000, 520000, 9), P('CUA03', 'Cua hoàng đế', 'Cua – Ghẹ', 'kg', 2200000, 2700000, 4),
+  P('OC01', 'Ốc hương', 'Ốc – Ngao – Sò', 'kg', 300000, 390000, 14), P('OC02', 'Ngao trắng', 'Ốc – Ngao – Sò', 'kg', 35000, 55000, 40), P('OC03', 'Sò điệp', 'Ốc – Ngao – Sò', 'kg', 90000, 130000, 20),
+  P('OC04', 'Hàu sữa', 'Ốc – Ngao – Sò', 'con', 6000, 10000, 200), P('MUC01', 'Mực ống tươi', 'Mực – Cá', 'kg', 250000, 330000, 18), P('CA01', 'Cá song sống', 'Mực – Cá', 'kg', 330000, 420000, 10),
+  P('DL01', 'Tôm nõn đông lạnh', 'Đông lạnh', 'gói', 120000, 160000, 30), P('DL02', 'Chả mực Hạ Long', 'Đông lạnh', 'kg', 320000, 400000, 15), P('DV01', 'Hấp / sơ chế', 'Dịch vụ', 'lần', 0, 0, 0)] }; })();
+// Bộ test dùng danh sách hàng cố định để không phụ thuộc bảng giá thật của cửa hàng.
+const seed = ctx => ctx.addInitScript(fx => { if (!localStorage.getItem('akpos_v1')) localStorage.setItem('akpos_v1', JSON.stringify(fx)); }, FIXTURE);
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log('  ✓ ' + m); } else { fail++; console.log('  ✗ ' + m); } };
 const eq = (a, b, m) => ok(Math.abs(a - b) < 1e-6, `${m} (được ${a}, cần ${b})`);
@@ -16,7 +25,7 @@ const eq = (a, b, m) => ok(Math.abs(a - b) < 1e-6, `${m} (được ${a}, cần $
 (async () => {
   await new Promise(r => srv.listen(0, r)); const U = `http://localhost:${srv.address().port}/index.html`;
   const b = await chromium.launch(); const errs = [];
-  const p = await b.newPage({ viewport: { width: 1280, height: 800 } });
+  const c0 = await b.newContext({ viewport: { width: 1280, height: 800 } }); await seed(c0); const p = await c0.newPage();
   p.on('pageerror', e => errs.push(e.message));
   let lastDialog = ''; p.on('dialog', d => { lastDialog = d.message(); d.type() === 'prompt' ? d.accept('XOA') : d.accept(); });
   const db = (f, a) => p.evaluate(f, a);
@@ -138,7 +147,7 @@ const eq = (a, b, m) => ok(Math.abs(a - b) < 1e-6, `${m} (được ${a}, cần $
   ok(await db(() => !!DB.products.find(x => x.name === 'Bề bề; loại 1' && x.stock === 6)), 'Thêm hàng mới, đọc đúng ô có dấu ; trong ngoặc kép');
 
   console.log('F12 Điện thoại: giỏ hàng mở/đóng');
-  const m = await b.newPage({ ...devices['iPhone 13'] }); m.on('pageerror', e => errs.push('mobile: ' + e.message));
+  const mc = await b.newContext({ ...devices['iPhone 13'] }); await seed(mc); const m = await mc.newPage(); m.on('pageerror', e => errs.push('mobile: ' + e.message));
   await m.goto(U); await m.click('text=Bắt đầu bán hàng'); await m.click('.pcard:has-text("Hàu sữa")');
   await m.click('#cart-toggle'); ok(await m.isVisible('text=← Chọn thêm hàng'), 'Mở giỏ có nút quay lại');
   await m.click('text=← Chọn thêm hàng'); ok(await m.isVisible('.pcard >> nth=0'), 'Quay lại lưới hàng');
@@ -155,6 +164,31 @@ const eq = (a, b, m) => ok(Math.abs(a - b) < 1e-6, `${m} (được ${a}, cần $
   await o.evaluate(() => { location.hash = 'hoa-don'; }); await o.click('tr.click'); await o.click('text=Hủy hóa đơn');
   eq(await o.evaluate(() => DB.products[0].stock), 10, 'Hủy hóa đơn cũ: tồn cộng lại 2,5 → 10');
   eq(await o.evaluate(() => DB.partners[0].debt), 149500, 'Hủy hóa đơn cũ: nợ trừ 500');
+
+  console.log('F14 Bảng giá thật của cửa hàng');
+  const n = await b.newPage(); n.on('pageerror', e => errs.push('catalog: ' + e.message)); n.on('dialog', d => d.accept());
+  await n.goto(U); await n.evaluate(() => localStorage.clear()); await n.reload(); await n.click('text=Bắt đầu bán hàng');
+  eq(await n.evaluate(() => DB.products.length), 55, 'Máy mới: nạp đủ 55 mặt hàng');
+  eq(await n.evaluate(() => DB.products.find(x => x.name === 'Mực khô VIP').price), 1450000, 'Mực khô VIP 145k/lạng → 1.450.000/kg');
+  eq(await n.evaluate(() => DB.products.find(x => x.name === 'Cá bò').price), 250000, 'Cá bò 25k/lạng → 250.000/kg');
+  eq(await n.evaluate(() => DB.products.find(x => x.name === 'Nõn tôm khô').price), 950000, 'Nõn tôm khô 95k/lạng → 950.000/kg');
+  ok(await n.evaluate(() => !DB.products.some(x => x.unit === 'lạng')), 'Không còn hàng nào tính theo lạng');
+  await n.click('.pcard:has-text("Mực khô VIP")'); await n.fill('#w-q', '0,1'); await n.click('text=Thêm vào đơn');
+  ok((await n.textContent('.tot')).trim() === '145.000', 'Bán 1 lạng (0,1 kg) mực khô = 145.000');
+  // máy đang dùng bản cũ có hàng mẫu, 1 mặt hàng mẫu đã bán
+  const legacy = { v: 1, ledger: 1, settings: {}, seq: { HD: 1 }, partners: [], purchases: [], cash: [], checks: [], returns: [],
+    products: [{ id: 'o1', code: 'TOM02', name: 'Tôm sú sống', cat: 'Tôm', unit: 'kg', cost: 1, price: 480000, stock0: 5, stock: 5, active: true },
+      { id: 'o2', code: 'OC04', name: 'Hàu sữa', cat: 'Ốc', unit: 'con', cost: 1, price: 10000, stock0: 0, stock: 0, active: true },
+      { id: 'o3', code: 'RIENG1', name: 'Hàng tự thêm', cat: 'Khác', unit: 'kg', cost: 1, price: 1000, stock0: 0, stock: 0, active: true }],
+    invoices: [{ id: 'i1', code: 'HD000001', date: Date.now(), cust: '', items: [{ pid: 'o1', name: 'Tôm sú sống', unit: 'kg', qty: 1, price: 480000, cost: 1 }], sub: 480000, disc: 0, total: 480000, paid: 480000, given: 480000, method: 'cash', debt: 0, status: 'done' }] };
+  await n.evaluate(d => { localStorage.clear(); localStorage.setItem('akpos_v1', JSON.stringify(d)); }, legacy); await n.reload();
+  const r = await n.evaluate(() => ({ len: DB.products.length, hau: DB.products.some(x => x.id === 'o2'), old: DB.products.find(x => x.id === 'o1'), own: DB.products.some(x => x.code === 'RIENG1'), su: DB.products.find(x => x.code === 'TOM03') }));
+  ok(!r.hau, 'Hàng mẫu chưa bán (Hàu sữa) bị xóa');
+  ok(r.old && r.old.active === false && r.old.code === 'TOM02-CU' && r.old.stock === 4, 'Hàng mẫu đã bán giữ lại, ngừng bán, tồn vẫn đúng (5 − 1 = 4)');
+  ok(r.own, 'Hàng chủ cửa hàng tự thêm được giữ nguyên');
+  ok(r.su && r.su.name === 'Tôm sú' && r.su.price === 450000, 'Có Tôm sú 450.000 mới');
+  eq(r.len, 57, '55 mặt hàng mới + 1 hàng cũ đã bán + 1 hàng tự thêm');
+  await n.reload(); eq(await n.evaluate(() => DB.products.length), 57, 'Mở lại không bị thêm trùng');
 
   ok(errs.length === 0, 'Không có lỗi JavaScript' + (errs.length ? ': ' + errs.join(' | ') : ''));
   console.log(`\nKết quả: ${pass} đạt, ${fail} lỗi`);

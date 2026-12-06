@@ -194,33 +194,47 @@ function emptyDB() {
     seq: {}, products: [], partners: [], invoices: [], purchases: [], cash: [], checks: [], returns: [], staff: [], drafts: null,
   };
 }
+// Bảng giá Chợ Hải Sản Anh Khoa (giá bán lẻ). Hàng tính theo lạng đã quy ra kg.
+// Giá vốn và tồn kho để 0: nhập hàng (mục Nhập hàng) sẽ tự cập nhật.
+const CATALOG = [
+  ['Tôm bơi', [['TOM01', 'Tôm hùm (4–5 lạng/con)', 'kg', 1300000], ['TOM02', 'Tôm càng xanh', 'kg', 330000], ['TOM03', 'Tôm sú', 'kg', 450000]]],
+  ['Ghẹ – Cua', [['GHE01', 'Ghẹ nhỡ', 'kg', 420000], ['GHE02', 'Ghẹ xanh to (4–5 con/kg)', 'kg', 530000], ['CUA01', 'Cua thịt (4–5 lạng/con)', 'kg', 430000], ['CUA02', 'Cua gạch (4–5 lạng/con)', 'kg', 590000]]],
+  ['Ngao – Sò – Ốc', [['NGAO01', 'Ngao hoa to', 'kg', 150000], ['NGAO02', 'Ngao trắng', 'kg', 30000], ['NGAO03', 'Ngao mỡ to', 'kg', 110000], ['NGAO04', 'Ngao hai cùi', 'kg', 160000], ['SO01', 'Sò sần', 'kg', 150000], ['OC01', 'Ốc hương to', 'kg', 280000], ['SO02', 'Sò huyết', 'kg', 240000]]],
+  ['Hàu', [['HAU01', 'Hàu to', 'kg', 45000], ['HAU02', 'Hàu nhập khẩu', 'kg', 65000], ['HAU03', 'Ruột hàu (gói 5 lạng)', 'gói', 70000], ['HAU04', 'Ruột hàu (gói 1 kg)', 'gói', 130000]]],
+  ['Mực – Tuộc', [['MUC01', 'Mực tươi size nhỡ (5–6 con/kg)', 'kg', 310000], ['MUC02', 'Mực tươi size to (2–4 con/kg)', 'kg', 350000], ['MUC03', 'Mực mai làm sạch', 'kg', 290000], ['MUC04', 'Mực nháy', 'kg', 330000], ['TUOC01', 'Tuộc tươi giòn to', 'kg', 240000], ['TUOC02', 'Tuộc nhỡ cấp sống', 'gói', 120000], ['MUC05', 'Mực hấp sẵn to', 'gói', 120000], ['MUC06', 'Mực trứng nháy', 'gói', 170000], ['MUC07', 'Mực trứng tươi', 'kg', 280000]]],
+  ['Cá tươi sống', [['CA01', 'Cá tầm Sapa', 'kg', 160000], ['CA02', 'Cá chép giòn', 'kg', 170000], ['CA03', 'Cá lăng', 'kg', 130000], ['CA04', 'Cá mú Quảng Ninh', 'kg', 270000], ['CA05', 'Cá chim', 'kg', 190000]]],
+  ['Cá làm sạch cấp đông', [['CAD01', 'Cá nục 1 nắng', 'kg', 110000], ['CAD02', 'Cá thu tươi', 'kg', 280000], ['CAD03', 'Cá thu nướng', 'kg', 300000]]],
+  ['Đồ thả lẩu', [['LAU01', 'Bò Mỹ', 'kg', 240000], ['LAU02', 'Đậu hũ phô mai', 'gói', 105000], ['LAU03', 'Viên thả lẩu (cá / tôm / bò viên)', 'gói', 45000], ['LAU04', 'Viên thả lẩu thập cẩm', 'gói', 70000], ['LAU05', 'Nước lẩu Thái hải sản', 'gói', 35000]]],
+  ['Các loại chả', [['CHA01', 'Chả mực giã tay', 'kg', 400000], ['CHA02', 'Chả cá', 'kg', 100000]]],
+  ['Nõn tôm – Ghẹ', [['NON01', 'Thịt ghẹ xịn', 'kg', 300000], ['NON02', 'Nõn tôm khô', 'kg', 950000], ['NON03', 'Nõn bề', 'kg', 280000], ['NON04', 'Tôm nõn tươi to', 'kg', 350000]]],
+  ['Đồ khô', [['KHO01', 'Mực khô VIP', 'kg', 1450000], ['KHO02', 'Cá bò', 'kg', 250000], ['KHO03', 'Nõn tôm biển khô', 'kg', 950000], ['KHO04', 'Nước mắm cốt đặc biệt (chai 1 lít)', 'chai', 150000], ['KHO05', 'Nước mắm cốt (chai 1 lít)', 'chai', 100000], ['KHO06', 'Mù tạt cay', 'lọ', 20000], ['KHO07', 'Sốt trứng muối', 'lọ', 45000], ['KHO08', 'Sốt phô mai', 'lọ', 45000], ['KHO09', 'Sốt me chua ngọt', 'lọ', 30000]]],
+];
+// id cố định để nhiều máy cùng cập nhật bảng giá không bị trùng hàng khi đồng bộ
 function sampleProducts() {
-  // Dữ liệu mẫu – giá chỉ để minh họa, hãy sửa lại theo giá thật của cửa hàng.
-  const P = (code, name, cat, unit, cost, price, stock) => ({ id: uid(), code, name, cat, unit, cost, price, stock, barcode: '', active: true });
-  return [
-    P('TOM01', 'Tôm hùm bông', 'Tôm', 'kg', 1500000, 1850000, 8),
-    P('TOM02', 'Tôm sú sống', 'Tôm', 'kg', 380000, 480000, 15),
-    P('TOM03', 'Tôm càng xanh', 'Tôm', 'kg', 320000, 420000, 12),
-    P('CUA01', 'Cua thịt Cà Mau', 'Cua – Ghẹ', 'kg', 450000, 580000, 10),
-    P('CUA02', 'Ghẹ xanh', 'Cua – Ghẹ', 'kg', 400000, 520000, 9),
-    P('CUA03', 'Cua hoàng đế', 'Cua – Ghẹ', 'kg', 2200000, 2700000, 4),
-    P('OC01', 'Ốc hương', 'Ốc – Ngao – Sò', 'kg', 300000, 390000, 14),
-    P('OC02', 'Ngao trắng', 'Ốc – Ngao – Sò', 'kg', 35000, 55000, 40),
-    P('OC03', 'Sò điệp', 'Ốc – Ngao – Sò', 'kg', 90000, 130000, 20),
-    P('OC04', 'Hàu sữa', 'Ốc – Ngao – Sò', 'con', 6000, 10000, 200),
-    P('MUC01', 'Mực ống tươi', 'Mực – Cá', 'kg', 250000, 330000, 18),
-    P('CA01', 'Cá song sống', 'Mực – Cá', 'kg', 330000, 420000, 10),
-    P('DL01', 'Tôm nõn đông lạnh', 'Đông lạnh', 'gói', 120000, 160000, 30),
-    P('DL02', 'Chả mực Hạ Long', 'Đông lạnh', 'kg', 320000, 400000, 15),
-    P('DV01', 'Hấp / sơ chế', 'Dịch vụ', 'lần', 0, 0, 0),
-  ];
+  return CATALOG.flatMap(([cat, items]) => items.map(([code, name, unit, price]) => ({ id: 'seed-' + code, code, name, cat, unit, cost: 0, price, price2: 0, stock0: 0, stock: 0, barcode: '', active: true })));
+}
+// Hàng mẫu của bản đầu tiên: được thay bằng bảng giá thật ở trên.
+const OLD_SAMPLE = { TOM01: 'Tôm hùm bông', TOM02: 'Tôm sú sống', TOM03: 'Tôm càng xanh', CUA01: 'Cua thịt Cà Mau', CUA02: 'Ghẹ xanh', CUA03: 'Cua hoàng đế', OC01: 'Ốc hương', OC02: 'Ngao trắng', OC03: 'Sò điệp', OC04: 'Hàu sữa', MUC01: 'Mực ống tươi', CA01: 'Cá song sống', DL01: 'Tôm nõn đông lạnh', DL02: 'Chả mực Hạ Long', DV01: 'Hấp / sơ chế' };
+function catalogUpgrade() {
+  if ((DB.catalogVer || 0) >= 2) return;
+  const used = new Set();
+  DB.invoices.forEach(i => i.items.forEach(l => used.add(l.pid))); DB.purchases.forEach(i => i.items.forEach(l => used.add(l.pid)));
+  (DB.returns || []).forEach(r => r.items.forEach(l => used.add(l.pid))); DB.checks.forEach(c => used.add(c.pid));
+  DB.products = DB.products.filter(p => {
+    if (OLD_SAMPLE[p.code] !== p.name) return true;
+    if (!used.has(p.id)) return false; // hàng mẫu chưa bán lần nào: xóa
+    p.code += '-CU'; p.name += ' (mẫu cũ)'; p.active = false; return true; // đã có giao dịch: giữ lại để báo cáo, ngừng bán
+  });
+  const nm = x => String(x || '').toLowerCase().normalize('NFC'); const codes = new Set(DB.products.map(p => p.code.toLowerCase())), names = new Set(DB.products.map(p => nm(p.name)));
+  sampleProducts().forEach(p => { if (!codes.has(p.code.toLowerCase()) && !names.has(nm(p.name)) && !DB.products.some(x => x.id === p.id)) DB.products.push(p); });
+  DB.catalogVer = 2;
 }
 function load() {
   try {
     const d = JSON.parse(localStorage.getItem(KEY));
     if (d && d.v) return Object.assign(emptyDB(), d, { settings: Object.assign(emptyDB().settings, d.settings) });
   } catch (e) { }
-  const d = emptyDB(); d.products = sampleProducts(); d.firstRun = true; return d;
+  const d = emptyDB(); d.products = sampleProducts(); d.catalogVer = 2; d.ledger = 1; d.firstRun = true; return d;
 }
 let DB = load();
 /* Tồn kho và công nợ KHÔNG lưu trực tiếp mà tính lại từ các chứng từ
@@ -249,6 +263,7 @@ function migrate() {
   DB.ledger = 1; recompute();
 }
 migrate();
+catalogUpgrade();
 function save() {
   recompute();
   try { localStorage.setItem(KEY, JSON.stringify(DB)); if (window.Sync) Sync.schedule(); }
@@ -427,7 +442,7 @@ VIEWS['ban-hang'].after = function () {
   if (DB.firstRun) {
     DB.firstRun = false; save();
     modal('Chào mừng!', `<p>Đây là phần mềm bán hàng của <b>${esc(DB.settings.name)}</b>.</p>
-    <p>Mình đã thêm sẵn <b>vài mặt hàng hải sản mẫu</b> (giá chỉ để minh họa). Vào mục <b>Hàng hóa</b> để sửa giá, tồn kho cho đúng, hoặc xóa đi và nhập hàng thật.</p>
+    <p>Đã nạp sẵn <b>bảng giá ${DB.products.length} mặt hàng</b> của cửa hàng. <b>Giá vốn và tồn kho đang để 0</b>: vào mục <b>Nhập hàng</b> khi nhập hàng về, phần mềm sẽ tự cập nhật tồn kho và giá vốn để tính lãi đúng.</p>
     <p>Dữ liệu được lưu ngay trên thiết bị này. Nên vào <b>Cài đặt → Sao lưu</b> thường xuyên.</p>
     <p class="mut small">Trên iPad/iPhone: bấm nút Chia sẻ → “Thêm vào MH chính” để dùng như một ứng dụng.</p>`,
       `<button class="btn pri" onclick="closeModal()">Bắt đầu bán hàng</button>`);
@@ -1304,7 +1319,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'F3' && route() === 'ban-hang' && !$('#modal-root').innerHTML) { e.preventDefault(); newTab(); }
   if (e.key === 'F9' && route() === 'ban-hang' && !$('#modal-root').innerHTML) { e.preventDefault(); checkout(true); }
 });
-window.addEventListener('storage', e => { if (e.key === KEY) { DB = load(); migrate(); loadDrafts(); render(); } });
+window.addEventListener('storage', e => { if (e.key === KEY) { DB = load(); migrate(); catalogUpgrade(); loadDrafts(); render(); } });
 loadDrafts();
 render();
 Sync.run();
