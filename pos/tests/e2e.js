@@ -143,6 +143,19 @@ const eq = (a, b, m) => ok(Math.abs(a - b) < 1e-6, `${m} (được ${a}, cần $
   await m.click('#cart-toggle'); ok(await m.isVisible('text=← Chọn thêm hàng'), 'Mở giỏ có nút quay lại');
   await m.click('text=← Chọn thêm hàng'); ok(await m.isVisible('.pcard >> nth=0'), 'Quay lại lưới hàng');
 
+  console.log('F13 Nâng cấp từ bản cũ giữ nguyên tồn kho và công nợ');
+  const old = { v: 1, settings: { name: 'Cửa hàng cũ' }, seq: { HD: 1 }, partners: [{ id: 'k1', type: 'kh', code: 'KH1', name: 'Cô Mai', debt: 150000 }],
+    products: [{ id: 'x1', code: 'T1', name: 'Tôm', cat: 'Tôm', unit: 'kg', cost: 100, price: 200, stock: 7.5, active: true }],
+    invoices: [{ id: 'i1', code: 'HD000001', date: Date.now(), cust: 'k1', items: [{ pid: 'x1', name: 'Tôm', unit: 'kg', qty: 2.5, price: 200, cost: 100 }], sub: 500, disc: 0, total: 500, paid: 0, given: 0, method: 'cash', debt: 500, status: 'done' }],
+    purchases: [], cash: [], checks: [] };
+  const o = await b.newPage(); o.on('pageerror', e => errs.push('old: ' + e.message)); o.on('dialog', d => d.accept());
+  await o.goto(U); await o.evaluate(d => { localStorage.clear(); localStorage.setItem('akpos_v1', JSON.stringify(d)); }, old); await o.reload();
+  eq(await o.evaluate(() => DB.products[0].stock), 7.5, 'Tồn vẫn 7,5 sau nâng cấp');
+  eq(await o.evaluate(() => DB.partners[0].debt), 150000, 'Công nợ vẫn 150.000');
+  await o.evaluate(() => { location.hash = 'hoa-don'; }); await o.click('tr.click'); await o.click('text=Hủy hóa đơn');
+  eq(await o.evaluate(() => DB.products[0].stock), 10, 'Hủy hóa đơn cũ: tồn cộng lại 2,5 → 10');
+  eq(await o.evaluate(() => DB.partners[0].debt), 149500, 'Hủy hóa đơn cũ: nợ trừ 500');
+
   ok(errs.length === 0, 'Không có lỗi JavaScript' + (errs.length ? ': ' + errs.join(' | ') : ''));
   console.log(`\nKết quả: ${pass} đạt, ${fail} lỗi`);
   await b.close(); srv.close(); process.exit(fail ? 1 : 0);

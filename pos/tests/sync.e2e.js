@@ -1,0 +1,146 @@
+// Kiểm thử đồng bộ 2 máy + phân quyền nhân viên. Chạy: node pos/tests/sync.e2e.js
+// Dùng một máy chủ giả lập theo đúng các API Supabase mà phần mềm gọi (auth + PostgREST).
+const { chromium } = require('playwright');
+const http = require('http'), fs = require('fs'), path = require('path');
+const ROOT = path.join(__dirname, '..');
+const users = {}, tokens = {}, rows = []; let rev = 0, expireAll = false, calls401 = 0;
+const send = (r, code, obj) => { r.writeHead(code, { 'Content-Type': 'application/json' }); r.end(JSON.stringify(obj)); };
+const session = uid => { const a = 'a' + Math.random().toString(36).slice(2), f = 'r' + Math.random().toString(36).slice(2); tokens[a] = { uid, kind: 'a' }; tokens[f] = { uid, kind: 'r' }; return { access_token: a, refresh_token: f, expires_in: 3600, user: { id: uid } }; };
+const srv = http.createServer((q, r) => {
+  const u = new URL(q.url, 'http://x'); let body = ''; q.on('data', c => body += c); q.on('end', () => {
+    if (u.pathname.startsWith('/auth/v1/')) {
+      const b = JSON.parse(body || '{}');
+      if (u.pathname.endsWith('/signup')) { if (users[b.email]) return send(r, 422, { msg: 'User already registered' }); users[b.email] = { pass: b.password, uid: 'u-' + Object.keys(users).length }; return send(r, 200, session(users[b.email].uid)); }
+      const g = u.searchParams.get('grant_type');
+      if (g === 'password') { const x = users[b.email]; if (!x || x.pass !== b.password) return send(r, 400, { error_description: 'Invalid login credentials' }); return send(r, 200, session(x.uid)); }
+      if (g === 'refresh_token') { const t = tokens[b.refresh_token]; if (!t || t.kind !== 'r') return send(r, 400, { error_description: 'Invalid Refresh Token' }); delete tokens[b.refresh_token]; return send(r, 200, session(t.uid)); }
+    }
+    if (u.pathname === '/rest/v1/ak_records') {
+      const tk = (q.headers.authorization || '').slice(7), t = tokens[tk];
+      if (!q.headers.apikey) return send(r, 401, { message: 'no apikey' });
+      if (!t || t.kind !== 'a' || expireAll) { if (expireAll) { expireAll = false; for (const k in tokens) if (tokens[k].kind === 'a') delete tokens[k]; } calls401++; return send(r, 401, { message: 'JWT expired' }); }
+      if (q.method === 'GET') {
+        let list = rows.filter(x => x.store === t.uid);
+        const g = u.searchParams.get('rev'); if (g) list = list.filter(x => x.rev > +g.slice(3));
+        list.sort((a, b) => a.rev - b.rev); list = list.slice(0, +(u.searchParams.get('limit') || 1e9));
+        const sel = (u.searchParams.get('select') || '').split(',');
+        // jsonb trả các khóa theo thứ tự khác: đảo thứ tự để giống thật
+        const shuffle = o => o && typeof o === 'object' && !Array.isArray(o) ? Object.fromEntries(Object.keys(o).reverse().map(k => [k, shuffle(o[k])])) : Array.isArray(o) ? o.map(shuffle) : o;
+        return send(r, 200, list.map(x => Object.fromEntries(sel.map(k => [k, k === 'data' ? shuffle(x.data) : x[k]]))));
+      }
+      if (q.method === 'POST') {
+        for (const x of JSON.parse(body)) {
+          const row = { ...x, store: t.uid, rev: ++rev, updated_at: new Date().toISOString() };
+          const i = rows.findIndex(y => y.store === t.uid && y.kind === x.kind && y.id === x.id);
+          if (i >= 0) rows[i] = row; else rows.push(row);
+        }
+        r.writeHead(201); return r.end();
+      }
+    }
+    const f = path.join(ROOT, u.pathname === '/' ? '/index.html' : u.pathname);
+    if (!f.startsWith(ROOT) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); return r.end(); }
+    r.writeHead(200, { 'Content-Type': { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.png': 'image/png' }[path.extname(f)] || 'application/octet-stream' });
+    fs.createReadStream(f).pipe(r);
+  });
+});
+let pass = 0, fail = 0;
+const ok = (c, m) => { if (c) { pass++; console.log('  ✓ ' + m); } else { fail++; console.log('  ✗ ' + m); } };
+const eq = (a, b, m) => ok(a === b || Math.abs(a - b) < 1e-6, `${m} (được ${a}, cần ${b})`);
+
+(async () => {
+  await new Promise(r => srv.listen(0, r)); const BASE = `http://localhost:${srv.address().port}`;
+  const b = await chromium.launch(); const errs = [];
+  async function device(name) {
+    const ctx = await b.newContext({ viewport: { width: 1280, height: 800 } }); const p = await ctx.newPage();
+    p.on('pageerror', e => errs.push(name + ': ' + e.message)); p.on('dialog', d => d.accept());
+    await p.goto(BASE + '/index.html'); await p.click('text=Bắt đầu bán hàng');
+    p.ctx = ctx; p.db = (f, a) => p.evaluate(f, a); return p;
+  }
+  const go = (p, h) => p.evaluate(h => location.hash = h, h);
+  async function connect(p, tag, signup) {
+    await go(p, 'cai-dat'); await p.fill('#sy-url', BASE); await p.fill('#sy-key', 'anon-key'); await p.fill('#sy-email', 'shop@anhkhoa.vn');
+    await p.fill('#sy-pass', 'matkhau123'); await p.fill('#sy-tag', tag);
+    await p.click(signup ? 'text=Tạo tài khoản cửa hàng mới' : 'text=Đăng nhập & kết nối'); await p.waitForTimeout(600);
+  }
+  const sync = p => p.evaluate(() => Sync.run().then(() => Sync.run()));
+  async function sell(p, prodName, kg) {
+    await go(p, 'ban-hang'); await p.click(`.pcard:has-text("${prodName}")`); await p.fill('#w-q', String(kg)); await p.click('text=Thêm vào đơn'); await p.click('text=Thanh toán (không in)');
+  }
+  const stock = (p, code) => p.db(c => DB.products.find(x => x.code === c).stock, code);
+
+  console.log('S01 Máy A tạo tài khoản, đưa dữ liệu lên');
+  const A = await device('A');
+  await connect(A, 'A', true);
+  ok(await A.db(() => Sync.on()), 'Máy A đã kết nối');
+  ok(rows.filter(x => x.kind === 'products').length === 15, 'Lên mạng đủ 15 mặt hàng');
+  await sell(A, 'Tôm sú sống', 2); await sync(A);
+  ok(rows.some(x => x.kind === 'invoices' && x.data.code === 'HDA000001'), 'Hóa đơn của máy A có mã HDA000001');
+  ok(!rows.some(x => x.kind === 'products' && 'stock' in x.data), 'Không gửi số tồn (được tính từ chứng từ)');
+
+  console.log('S02 Máy B đăng nhập, nhận dữ liệu');
+  const B = await device('B');
+  await connect(B, 'B', false);
+  eq(await B.db(() => DB.invoices.length), 1, 'Máy B thấy 1 hóa đơn');
+  eq(await stock(B, 'TOM02'), 13, 'Máy B thấy tồn tôm sú 13');
+  eq(await B.db(() => DB.products.length), 15, 'Không bị trùng hàng hóa');
+
+  console.log('S03 Hai máy cùng bán một mặt hàng');
+  await sell(A, 'Tôm sú sống', 1); await sell(B, 'Tôm sú sống', 1.5);
+  await sync(A); await sync(B); await sync(A);
+  eq(await stock(A, 'TOM02'), 10.5, 'Máy A: tồn 13 − 1 − 1,5 = 10,5');
+  eq(await stock(B, 'TOM02'), 10.5, 'Máy B: tồn 10,5');
+  ok(await B.db(() => DB.invoices.some(i => i.code === 'HDB000001')), 'Máy B có mã riêng HDB000001, không trùng máy A');
+  eq(await A.db(() => DB.invoices.length), 3, 'Máy A thấy đủ 3 hóa đơn');
+
+  console.log('S04 Sửa giá, công nợ, xóa phiếu chi đồng bộ');
+  await go(B, 'hang-hoa'); await B.click('tr.click:has-text("Ghẹ xanh")'); await B.fill('#p-price', '550.000'); await B.click('.mf >> text=Lưu');
+  await go(A, 'khach-hang'); await A.click('text=+ Thêm'); await A.fill('#k-name', 'Anh Tuấn'); await A.fill('#k-debt', '300.000'); await A.click('.mf >> text=Lưu');
+  await go(A, 'so-quy'); await A.click('text=+ Phiếu chi'); await A.fill('#c-amt', '50000'); await A.click('.mf >> text=Lưu');
+  await sync(A); await sync(B); await sync(A);
+  eq(await A.db(() => DB.products.find(x => x.code === 'CUA02').price), 550000, 'Máy A nhận giá ghẹ mới');
+  eq(await B.db(() => (DB.partners.find(x => x.name === 'Anh Tuấn') || {}).debt), 300000, 'Máy B thấy khách và nợ cũ 300.000');
+  await go(B, 'khach-hang'); await B.click('tr:has-text("Anh Tuấn") >> text=Thu nợ'); await B.fill('#d-amt', '100.000'); await B.click('text=Xác nhận');
+  await sync(B); await sync(A);
+  eq(await A.db(() => DB.partners.find(x => x.name === 'Anh Tuấn').debt), 200000, 'Thu nợ ở máy B → máy A còn nợ 200.000');
+  eq(await B.db(() => DB.cash.filter(c => c.manual).length), 1, 'Máy B thấy phiếu chi');
+  await go(A, 'so-quy'); await A.click('button[title="Xóa phiếu"]'); await sync(A); await sync(B);
+  eq(await B.db(() => DB.cash.filter(c => c.manual).length), 0, 'Xóa phiếu chi ở A → B cũng mất');
+
+  console.log('S05 Mất mạng vẫn bán, có mạng lại tự gửi');
+  await A.ctx.setOffline(true);
+  await sell(A, 'Ngao trắng', 3); await A.evaluate(() => Sync.run());
+  ok((await A.textContent('#sync-badge')).includes('chờ gửi'), 'Huy hiệu báo đang chờ gửi');
+  await A.ctx.setOffline(false); await A.evaluate(() => window.dispatchEvent(new Event('online'))); await A.waitForTimeout(800);
+  await sync(B);
+  eq(await stock(B, 'OC02'), 37, 'Máy B nhận đơn bán lúc mất mạng (ngao 40 → 37)');
+
+  console.log('S06 Hết hạn phiên đăng nhập tự gia hạn');
+  expireAll = true; const before = calls401; await go(B, 'ban-hang'); await B.click('.pcard:has-text("Hàu sữa")'); await B.click('text=Thanh toán (không in)'); await sync(B);
+  ok(calls401 > before && await B.db(() => !/Lỗi/.test(Sync.badge())), 'Gặp 401 → tự làm mới phiên, đồng bộ tiếp');
+
+  console.log('S07 Nhân viên + PIN đồng bộ, phân quyền');
+  await go(A, 'cai-dat'); await A.click('text=+ Thêm'); await A.fill('#u-name', 'Anh Khoa'); await A.fill('#u-pin', '1234'); await A.click('.mf >> text=Lưu');
+  await A.click('text=+ Thêm'); await A.fill('#u-name', 'Bé Na'); await A.fill('#u-pin', '5555'); await A.selectOption('#u-role', 'nv'); await A.click('.mf >> text=Lưu');
+  await sync(A); await sync(B); await B.evaluate(() => render());
+  ok(await B.isVisible('#lock >> text=Chọn người đang dùng máy'), 'Máy B tự khóa, yêu cầu chọn người dùng');
+  await B.click('#lock >> text=Bé Na'); await B.fill('#w-q', '0000'); await B.click('#lock >> text=Vào');
+  ok(await B.isVisible('#lock'), 'Sai PIN không vào được');
+  await B.fill('#w-q', '5555'); await B.click('#lock >> text=Vào');
+  ok(!(await B.isVisible('#lock')), 'Đúng PIN vào được');
+  const nav = await B.textContent('#nav');
+  ok(nav.includes('Bán hàng') && !nav.includes('Báo cáo') && !nav.includes('Sổ quỹ') && !nav.includes('Cài đặt') && !nav.includes('Nhập hàng'), 'Nhân viên không thấy Báo cáo/Sổ quỹ/Nhập hàng/Cài đặt');
+  await go(B, 'bao-cao'); await B.waitForTimeout(100); ok(await B.evaluate(() => location.hash) === '#ban-hang', 'Gõ thẳng #bao-cao bị đưa về Bán hàng');
+  await B.click('.pcard:has-text("Hàu sữa")'); ok(await B.getAttribute('.ci .pin', 'readonly') !== null, 'Nhân viên không sửa được đơn giá');
+  await B.click('text=Thanh toán (không in)'); await sync(B);
+  ok(rows.some(x => x.kind === 'invoices' && x.data.staff === 'Bé Na'), 'Hóa đơn ghi tên thu ngân Bé Na');
+  await go(B, 'hoa-don'); await B.click('tr.click >> nth=0');
+  ok(!(await B.isVisible('text=Hủy hóa đơn')) && !(await B.isVisible('text=↩ Trả hàng')), 'Nhân viên không có nút Hủy / Trả hàng');
+  await B.keyboard.press('Escape');
+  await go(B, 'hang-hoa'); await B.waitForTimeout(100);
+  ok(!(await B.textContent('#main')).includes('Giá vốn'), 'Nhân viên không thấy giá vốn');
+  ok(await A.evaluate(() => curUser().name) === 'Anh Khoa', 'Máy A đang đăng nhập Chủ cửa hàng');
+
+  ok(errs.length === 0, 'Không có lỗi JavaScript' + (errs.length ? ': ' + errs.join(' | ') : ''));
+  console.log(`\nKết quả: ${pass} đạt, ${fail} lỗi`);
+  await b.close(); srv.close(); process.exit(fail ? 1 : 0);
+})().catch(e => { console.error(e); process.exit(1); });

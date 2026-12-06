@@ -38,8 +38,8 @@ Báo cáo: hàng bán chạy,bao cao,must,yes,yes,
 Báo cáo: báo cáo cuối ngày (in được),bao cao,must,yes,yes,
 Báo cáo: xuất Excel,bao cao,should,yes,yes,
 Hệ thống: dùng trên máy tính / iPad / điện thoại,he thong,must,yes,yes,PWA
-Hệ thống: nhiều máy dùng chung dữ liệu (đồng bộ đám mây),he thong,must,yes,no,cần máy chủ - giai đoạn 2
-Hệ thống: nhân viên + phân quyền,he thong,should,yes,no,cần máy chủ để có ý nghĩa - giai đoạn 2
+Hệ thống: nhiều máy dùng chung dữ liệu (đồng bộ đám mây),he thong,must,yes,yes,"Supabase; bán được khi mất mạng, tự gửi khi có mạng"
+Hệ thống: nhân viên + phân quyền,he thong,should,yes,yes,PIN trên máy; 2 vai trò chủ / nhân viên
 Hệ thống: bán khi mất mạng,he thong,should,yes,yes,
 Hệ thống: sao lưu / khôi phục,he thong,should,yes,yes,
 Hệ thống: kết nối sàn TMĐT (Shopee Lazada),he thong,could,yes,skip,cần API đối tác - ngoài phạm vi

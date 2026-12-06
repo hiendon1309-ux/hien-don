@@ -31,6 +31,8 @@ nav#nav .brand{padding:16px 16px 12px;font-weight:700;color:#fff;font-size:17px;
 nav#nav .brand small{display:block;font-weight:400;color:#9cc3d6;font-size:12px}
 nav#nav a{display:flex;align-items:center;gap:10px;padding:11px 16px;color:inherit;text-decoration:none;border-left:3px solid transparent}
 nav#nav a:hover{background:#ffffff12}
+nav#nav .navfoot{margin-top:auto}
+.sync{display:flex;align-items:center;gap:10px;padding:9px 16px;font-size:13px;color:#9cc3d6;text-decoration:none}
 nav#nav a.on{background:#ffffff1c;color:#fff;border-left-color:#4fc3f7;font-weight:600}
 nav#nav .ico{width:22px;text-align:center;font-size:17px}
 main{flex:1;overflow:auto;min-width:0}
@@ -128,6 +130,8 @@ table.t tr.click:hover td{background:#f5fafd}
   #app{flex-direction:column-reverse}
   nav#nav{width:100%;flex-direction:row;overflow-x:auto;padding-bottom:env(safe-area-inset-bottom)}
   nav#nav .brand{display:none}
+  nav#nav .navfoot{display:flex;margin:0}
+  nav#nav .sync{flex-direction:column;font-size:10px;padding:7px 4px;gap:2px;justify-content:center}
   nav#nav a{flex:1 0 64px;flex-direction:column;font-size:10px;padding:7px 2px;border-left:0;border-top:3px solid transparent;gap:2px}
   nav#nav a.on{border-top-color:#4fc3f7}
   .page{padding:12px}
@@ -187,7 +191,7 @@ function emptyDB() {
       footer: 'Cảm ơn quý khách! Hẹn gặp lại.', paper: 80,
       bankBin: '', bankAcc: '', bankName: '', openingCash: 0,
     },
-    seq: {}, products: [], partners: [], invoices: [], purchases: [], cash: [], checks: [], returns: [], drafts: null,
+    seq: {}, products: [], partners: [], invoices: [], purchases: [], cash: [], checks: [], returns: [], staff: [], drafts: null,
   };
 }
 function sampleProducts() {
@@ -219,8 +223,35 @@ function load() {
   const d = emptyDB(); d.products = sampleProducts(); d.firstRun = true; return d;
 }
 let DB = load();
+/* Tồn kho và công nợ KHÔNG lưu trực tiếp mà tính lại từ các chứng từ
+   (tồn đầu + nhập − bán + trả lại ± kiểm kho/xuất hủy). Nhờ vậy nhiều máy
+   cùng bán một mặt hàng vẫn ra đúng số tồn sau khi đồng bộ. */
+function recompute() {
+  const S = {}, D = {}, add = (m, k, v) => { if (k in m) m[k] += +v || 0; };
+  DB.products.forEach(p => S[p.id] = +p.stock0 || 0);
+  DB.partners.forEach(c => D[c.id] = +c.debt0 || 0);
+  DB.invoices.forEach(i => { if (i.status === 'cancel') return; i.items.forEach(l => add(S, l.pid, -l.qty)); if (i.cust) add(D, i.cust, i.debt); });
+  (DB.returns || []).forEach(r => { r.items.forEach(l => add(S, l.pid, l.qty)); if (r.method === 'debt' && r.cust) add(D, r.cust, -r.total); });
+  DB.purchases.forEach(po => { if (po.status === 'cancel') return; po.items.forEach(l => add(S, l.pid, l.qty)); if (po.sup) add(D, po.sup, po.total - po.paid); });
+  DB.checks.forEach(c => add(S, c.pid, c.diff));
+  DB.cash.forEach(c => { if (c.partner && (c.cat === 'Thu nợ' || c.cat === 'Trả nợ NCC')) add(D, c.partner, -c.amount); });
+  DB.products.forEach(p => p.stock = +S[p.id].toFixed(3));
+  DB.partners.forEach(c => c.debt = Math.round(D[c.id]));
+}
+function migrate() {
+  if (DB.ledger) return;
+  const st = {}, de = {};
+  DB.products.forEach(p => { st[p.id] = +p.stock || 0; p.stock0 = 0; });
+  DB.partners.forEach(c => { de[c.id] = +c.debt || 0; c.debt0 = 0; });
+  recompute();
+  DB.products.forEach(p => p.stock0 = +(st[p.id] - p.stock).toFixed(3));
+  DB.partners.forEach(c => c.debt0 = Math.round(de[c.id] - c.debt));
+  DB.ledger = 1; recompute();
+}
+migrate();
 function save() {
-  try { localStorage.setItem(KEY, JSON.stringify(DB)); }
+  recompute();
+  try { localStorage.setItem(KEY, JSON.stringify(DB)); if (window.Sync) Sync.schedule(); }
   catch (e) { alert('Không lưu được dữ liệu (bộ nhớ đầy?). Hãy sao lưu và xóa bớt dữ liệu cũ.'); }
 }
 save();
@@ -228,7 +259,7 @@ if (navigator.storage && navigator.storage.persist) navigator.storage.persist().
 
 /* ============ TIỆN ÍCH ============ */
 function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
-function nextCode(p) { DB.seq[p] = (DB.seq[p] || 0) + 1; return p + String(DB.seq[p]).padStart(6, '0'); }
+function nextCode(p) { DB.seq[p] = (DB.seq[p] || 0) + 1; return p + (devTag() || '') + String(DB.seq[p]).padStart(6, '0'); }
 const money = n => Math.round(+n || 0).toLocaleString('vi-VN');
 const qty = n => (+n || 0).toLocaleString('vi-VN', { maximumFractionDigits: 3 });
 const num = v => { const x = parseFloat(String(v).replace(/\./g, '').replace(',', '.')); return isFinite(x) ? x : 0; };
@@ -275,12 +306,64 @@ function rangeChips(state, fn) {
   ${state.range === 'custom' ? `<input type="date" class="in" style="width:auto" value="${state.from || ''}" onchange="${fn}('custom',this.value,null)"> – <input type="date" class="in" style="width:auto" value="${state.to || ''}" onchange="${fn}('custom',null,this.value)">` : ''}</div>`;
 }
 
+/* ============ NHÂN VIÊN & PHÂN QUYỀN ============ */
+const ROLES = { chu: 'Chủ cửa hàng (toàn quyền)', nv: 'Nhân viên bán hàng' };
+const NV_ROUTES = ['ban-hang', 'hoa-don', 'khach-hang', 'hang-hoa'];
+const hashPin = pin => { let h = 0x811c9dc5; for (const c of 'akpos|' + pin) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; } return h.toString(16); };
+const activeStaff = () => (DB.staff || []).filter(u => u.active !== false);
+function curUser() { if (!activeStaff().length) return null; const id = localStorage.getItem('akpos_user'); return activeStaff().find(u => u.id === id) || null; }
+const isOwner = () => { const u = curUser(); return !activeStaff().length || (u && u.role === 'chu'); };
+const canRoute = r => isOwner() || NV_ROUTES.includes(r);
+function lockScreen(sel) {
+  const list = activeStaff(); let el = $('#lock');
+  if (!el) { el = document.createElement('div'); el.id = 'lock'; el.className = 'mask'; el.style.zIndex = 60; el.style.background = '#0d3b52'; document.body.appendChild(el); }
+  const u = list.find(x => x.id === sel);
+  el.innerHTML = `<div class="modal" style="max-width:420px"><div class="mh"><h2>${esc(DB.settings.name)}</h2></div><div class="mb">
+    ${!u ? `<p>Chọn người đang dùng máy:</p><div style="display:grid;gap:8px">${list.map(x => `<button class="btn big" onclick="lockScreen('${x.id}')">${esc(x.name)} <span class="small mut">· ${x.role === 'chu' ? 'Chủ' : 'Nhân viên'}</span></button>`).join('')}</div>`
+      : `<p>Xin chào <b>${esc(u.name)}</b>, nhập mã PIN:</p><input id="w-q" class="in" type="password" inputmode="numeric" autocomplete="off" style="font-size:26px;text-align:center;letter-spacing:8px" onkeydown="if(event.key==='Enter')unlock('${u.id}')">
+      <div class="keypad">${['1', '2', '3', '4', '5', '6', '7', '8', '9', '←', '0', '⌫'].map(k => `<button onclick="${k === '←' ? `lockScreen()` : `pinKey('${k}')`}">${k === '←' ? '↩' : k}</button>`).join('')}</div>
+      <button class="btn pri big" style="width:100%;margin-top:10px" onclick="unlock('${u.id}')">Vào</button>`}</div></div>`;
+  const i = $('#w-q'); if (i) setTimeout(() => i.focus(), 50);
+}
+function pinKey(k) { const i = $('#w-q'); i.value = k === '⌫' ? i.value.slice(0, -1) : i.value + k; }
+function unlock(id) {
+  const u = activeStaff().find(x => x.id === id);
+  if (!u || u.pin !== hashPin($('#w-q').value)) { $('#w-q').value = ''; return toast('Sai mã PIN'); }
+  localStorage.setItem('akpos_user', id); $('#lock').remove(); render();
+}
+function logout() { localStorage.removeItem('akpos_user'); closeModal(); lockScreen(); }
+function checkLock() { if (activeStaff().length && !curUser()) { lockScreen(); return true; } const l = $('#lock'); if (l) l.remove(); return false; }
+function staffForm(id) {
+  const u = id ? DB.staff.find(x => x.id === id) : { name: '', role: activeStaff().some(x => x.role === 'chu') ? 'nv' : 'chu', active: true };
+  const firstOwner = !activeStaff().some(x => x.role === 'chu' && x.id !== id);
+  modal(id ? 'Sửa nhân viên' : 'Thêm người dùng', `
+    <label class="f"><span>Tên</span><input id="u-name" class="in" value="${esc(u.name)}" autofocus></label>
+    <label class="f"><span>Mã PIN (4–6 số)${id ? ' – để trống nếu không đổi' : ''}</span><input id="u-pin" class="in" type="password" inputmode="numeric" autocomplete="new-password"></label>
+    <label class="f"><span>Vai trò</span><select id="u-role" class="in" ${firstOwner ? 'disabled' : ''}>${Object.entries(ROLES).map(([k, v]) => `<option value="${k}" ${u.role === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+    ${firstOwner ? '<p class="small mut">Người dùng đầu tiên phải là Chủ cửa hàng. Hãy nhớ kỹ mã PIN này.</p>' : ''}
+    <p class="small mut">Nhân viên bán hàng: chỉ bán hàng, xem hóa đơn, khách hàng, thu nợ. Không xem giá vốn/lợi nhuận, không sửa giá trong đơn, không hủy hóa đơn hay trả hàng, không vào nhập hàng, sổ quỹ, báo cáo, cài đặt.</p>`,
+    `${id && !firstOwner ? `<button class="btn bad" onclick="delStaff('${id}')">Xóa</button><span class="sp"></span>` : ''}<button class="btn" onclick="closeModal()">Hủy</button><button class="btn pri" onclick="saveStaff('${id || ''}')">Lưu</button>`);
+}
+function saveStaff(id) {
+  const name = $('#u-name').value.trim(), pin = $('#u-pin').value.trim(), role = $('#u-role').disabled ? 'chu' : $('#u-role').value;
+  if (!name) return alert('Nhập tên');
+  if ((!id || pin) && !/^\d{4,6}$/.test(pin)) return alert('Mã PIN gồm 4 đến 6 chữ số');
+  const first = !activeStaff().length;
+  if (id) { const u = DB.staff.find(x => x.id === id); u.name = name; u.role = role; if (pin) u.pin = hashPin(pin); }
+  else { const u = { id: uid(), name, role, pin: hashPin(pin), active: true }; DB.staff.push(u); if (first) localStorage.setItem('akpos_user', u.id); }
+  save(); closeModal(); render(); toast(first ? 'Đã bật đăng nhập bằng PIN' : 'Đã lưu');
+}
+function delStaff(id) { if (!confirmBox('Xóa người dùng này?')) return; DB.staff.find(x => x.id === id).active = false; save(); closeModal(); render(); }
+
 /* ============ ĐIỀU HƯỚNG ============ */
 function route() { return (location.hash.slice(1) || 'ban-hang'); }
 function render() {
-  const r = route();
+  if (checkLock()) return;
+  let r = route(); if (!canRoute(r)) { r = 'ban-hang'; history.replaceState(null, '', '#ban-hang'); }
+  const u = curUser();
   $('#nav').innerHTML = `<div class="brand">${esc(DB.settings.name)}<small>Quản lý bán hàng</small></div>` +
-    NAV.map(([k, i, l]) => `<a href="#${k}" class="${r === k ? 'on' : ''}"><span class="ico">${i}</span>${l}</a>`).join('');
+    NAV.filter(n => canRoute(n[0])).map(([k, i, l]) => `<a href="#${k}" class="${r === k ? 'on' : ''}"><span class="ico">${i}</span>${l}</a>`).join('') +
+    `<div class="navfoot">${window.Sync ? Sync.badge() : ''}${u ? `<a href="javascript:logout()" title="Đổi người dùng"><span class="ico">👤</span>${esc(u.name)} · Khóa</a>` : ''}</div>`;
   const v = VIEWS[r] || VIEWS['ban-hang'];
   $('#main').innerHTML = v();
   if (v.after) v.after();
@@ -328,7 +411,7 @@ VIEWS['ban-hang'] = function () {
     <div class="pos-l">
       <div class="row">
         <input id="pos-q" class="in" style="flex:1" placeholder="🔍 Tìm tên, mã hàng hoặc quét mã vạch (Enter)" value="${esc(POS.q)}" oninput="POS.q=this.value;drawGrid()" onkeydown="posSearchKey(event)" autocomplete="off">
-        <button class="btn hide-m" onclick="editProduct()">+ Hàng mới</button>
+        ${isOwner() ? '<button class="btn hide-m" onclick="editProduct()">+ Hàng mới</button>' : ''}
       </div>
       <div class="chips"><button class="chip ${!POS.cat ? 'on' : ''}" onclick="POS.cat='';render()">Tất cả</button>
         ${cats.map(c => `<button class="chip ${POS.cat === c ? 'on' : ''}" onclick='POS.cat=${esc(JSON.stringify(c))};render()'>${esc(c)}</button>`).join('')}</div>
@@ -360,7 +443,7 @@ function drawGrid() {
   $('#pgrid').innerHTML = list.length ? list.map(p => `<button class="pcard" onclick="addToCart('${p.id}')">
     <b>${esc(p.name)}</b><span class="st ${p.stock <= 0 && p.cost > 0 ? 'low' : ''}">${esc(p.code)} · Tồn: ${qty(p.stock)} ${esc(p.unit)}</span>
     <span class="pr">${money(p.price)}<span class="mut small" style="font-weight:400">/${esc(p.unit)}</span></span></button>`).join('')
-    : `<div class="empty" style="grid-column:1/-1">Không tìm thấy hàng hóa.<br><br><button class="btn pri" onclick="editProduct(null,${esc(JSON.stringify(POS.q))})">+ Thêm hàng “${esc(POS.q)}”</button></div>`;
+    : `<div class="empty" style="grid-column:1/-1">Không tìm thấy hàng hóa.<br><br>${isOwner() ? '' : '<!--'}<button class="btn pri" onclick="editProduct(null,${esc(JSON.stringify(POS.q))})">+ Thêm hàng “${esc(POS.q)}”</button>${isOwner() ? '' : '-->'}</div>`;
 }
 function posSearchKey(e) {
   if (e.key !== 'Enter') return;
@@ -428,7 +511,7 @@ function drawCart() {
       <input class="in" inputmode="decimal" value="${qIn(l.qty)}" onchange="setQty(${i},this.value)">
       <button class="qbtn" onclick="chgQty(${i},1)">+</button><span class="small mut">${esc(l.unit)}</span>
       <span class="sp"></span><span class="small mut">×</span>
-      <input class="in pin" inputmode="numeric" value="${money(l.price)}" onchange="POS.cart[${i}].price=num(this.value);POS.paid=null;drawCart()">
+      <input class="in pin" inputmode="numeric" value="${money(l.price)}" ${isOwner() ? '' : 'readonly'} onchange="POS.cart[${i}].price=num(this.value);POS.paid=null;drawCart()">
     </div>
     <div class="right" style="font-weight:600;margin-top:4px">${money(l.qty * l.price)}</div></div>`).join('')
       : '<div class="empty">Chưa có hàng trong đơn.<br>Bấm vào sản phẩm để thêm.</div>'}</div>
@@ -465,7 +548,7 @@ function checkout(print) {
   const inv = {
     id: uid(), code: nextCode('HD'), date: Date.now(), cust: POS.cust,
     items: POS.cart.map(l => ({ ...l })), sub: t.sub, disc: t.disc, total: t.total,
-    paid, given: t.paid, method: POS.method, debt, note: POS.note, status: 'done',
+    paid, given: t.paid, method: POS.method, debt, note: POS.note, status: 'done', staff: (curUser() || {}).name || '',
   };
   DB.invoices.push(inv);
   inv.items.forEach(l => { const p = prod(l.pid); if (p) p.stock = +(p.stock - l.qty).toFixed(3); });
@@ -494,7 +577,7 @@ function printInvoice(id) {
   $('#print').innerHTML = `<div class="rc" style="width:${w}">
     <div class="c"><h3>${esc(s.name)}</h3>${s.address ? `<div>${esc(s.address)}</div>` : ''}${s.phone ? `<div>ĐT: ${esc(s.phone)}</div>` : ''}</div>
     <hr><div class="c"><b style="font-size:14px">HÓA ĐƠN BÁN HÀNG</b><div>Số: ${inv.code}</div><div>${dtStr(inv.date)}</div></div>
-    <div>Khách: ${c ? esc(c.name) + (c.phone ? ' – ' + esc(c.phone) : '') : 'Khách lẻ'}</div>
+    <div>Khách: ${c ? esc(c.name) + (c.phone ? ' – ' + esc(c.phone) : '') : 'Khách lẻ'}</div>${inv.staff ? `<div>Thu ngân: ${esc(inv.staff)}</div>` : ''}
     ${inv.status === 'cancel' ? '<div class="c"><b>*** ĐÃ HỦY ***</b></div>' : ''}<hr>
     <table>${inv.items.map(l => `<tr><td colspan="3"><b>${esc(l.name)}</b></td></tr>
       <tr><td>${qty(l.qty)} ${esc(l.unit)}</td><td class="r">× ${money(l.price)}</td><td class="r">${money(l.qty * l.price)}</td></tr>`).join('')}</table><hr>
@@ -531,7 +614,7 @@ VIEWS['hoa-don'] = function () {
 };
 function viewInvoice(id) {
   const i = DB.invoices.find(x => x.id === id); const c = partner(i.cust);
-  modal('Hóa đơn ' + i.code, `<div class="row small mut" style="margin-bottom:10px"><span>${dtStr(i.date)}</span><span class="sp"></span><span>${c ? esc(c.name) : 'Khách lẻ'}</span></div>
+  modal('Hóa đơn ' + i.code, `<div class="row small mut" style="margin-bottom:10px"><span>${dtStr(i.date)}${i.staff ? ' · Thu ngân: ' + esc(i.staff) : ''}</span><span class="sp"></span><span>${c ? esc(c.name) : 'Khách lẻ'}</span></div>
     <div class="tw"><table class="t"><tr><th>Hàng</th><th class="right">SL</th><th class="right">Đơn giá</th><th class="right">Thành tiền</th></tr>
     ${i.items.map(l => `<tr><td>${esc(l.name)}</td><td class="right">${qty(l.qty)} ${esc(l.unit)}</td><td class="right">${money(l.price)}</td><td class="right">${money(l.qty * l.price)}</td></tr>`).join('')}</table></div>
     <table class="t" style="margin-top:10px"><tr><td>Tổng tiền hàng</td><td class="right">${money(i.sub)}</td></tr>
@@ -539,8 +622,8 @@ function viewInvoice(id) {
     <tr><td>Đã trả (${METHODS[i.method]})</td><td class="right">${money(i.paid)}</td></tr><tr><td>Ghi nợ</td><td class="right">${money(i.debt)}</td></tr></table>
     ${i.note ? `<p>Ghi chú: ${esc(i.note)}</p>` : ''}${i.status === 'cancel' ? '<p class="tag bad">Hóa đơn đã hủy</p>' : ''}
     ${invReturns(i.code).map(r => `<p class="small"><span class="tag warn">Trả hàng ${r.code}</span> ${dtStr(r.date)} · ${r.items.map(l => esc(l.name) + ' ' + qty(l.qty) + ' ' + esc(l.unit)).join(', ')} · hoàn ${money(r.total)} đ (${r.method === 'debt' ? 'trừ công nợ' : METHODS[r.method]})</p>`).join('')}`,
-    `${i.status === 'done' && !invReturns(i.code).length ? `<button class="btn bad" onclick="cancelInvoice('${i.id}')">Hủy hóa đơn</button>` : ''}
-     ${i.status === 'done' && i.items.some(l => l.qty - (l.ret || 0) > 0) ? `<button class="btn" onclick="returnForm('${i.id}')">↩ Trả hàng</button>` : ''}<span class="sp"></span>
+    `${isOwner() && i.status === 'done' && !invReturns(i.code).length ? `<button class="btn bad" onclick="cancelInvoice('${i.id}')">Hủy hóa đơn</button>` : ''}
+     ${isOwner() && i.status === 'done' && i.items.some(l => l.qty - (l.ret || 0) > 0) ? `<button class="btn" onclick="returnForm('${i.id}')">↩ Trả hàng</button>` : ''}<span class="sp"></span>
      <button class="btn" onclick="closeModal()">Đóng</button><button class="btn pri" onclick="printInvoice('${i.id}')">In lại</button>`, { wide: true });
 }
 const invReturns = code => (DB.returns || []).filter(r => r.inv === code);
@@ -592,7 +675,10 @@ VIEWS['hang-hoa'] = function () {
   const q = norm(HH.q);
   const cats = [...new Set(DB.products.map(p => p.cat).filter(Boolean))];
   const list = DB.products.filter(p => (!HH.cat || p.cat === HH.cat) && (!q || norm(p.name).includes(q) || norm(p.code).includes(q)));
-  const val = DB.products.reduce((s, p) => s + Math.max(0, p.stock) * p.cost, 0);
+  const val = DB.products.reduce((s, p) => s + Math.max(0, p.stock) * p.cost, 0); const own = isOwner();
+  if (!own) return `<div class="page"><h1>Hàng hóa</h1><input class="in" style="max-width:320px;margin-bottom:10px" placeholder="Tìm tên, mã hàng" value="${esc(HH.q)}" onchange="HH.q=this.value;render()">
+  <div class="tw"><table class="t"><tr><th>Mã</th><th>Tên hàng</th><th class="right">Giá bán</th><th class="right">Tồn kho</th></tr>
+  ${list.filter(p => p.active !== false).map(p => `<tr><td>${esc(p.code)}</td><td>${esc(p.name)}</td><td class="right">${money(p.price)}${p.price2 ? `<div class="small mut">Sỉ: ${money(p.price2)}</div>` : ''}</td><td class="right">${qty(p.stock)} ${esc(p.unit)}</td></tr>`).join('')}</table></div></div>`;
   return `<div class="page"><div class="row" style="margin-bottom:14px"><h1 style="margin:0" class="sp">Hàng hóa</h1>
     <button class="btn" onclick="stockHistory()">Lịch sử kho</button>
     <label class="btn">Nhập từ Excel<input type="file" accept=".csv,text/csv" style="display:none" onchange="importProducts(this.files[0]);this.value=''"></label>
@@ -631,7 +717,7 @@ function saveProduct(id) {
   if (DB.products.some(x => x.code.toLowerCase() === code.toLowerCase() && x.id !== id)) return alert('Mã hàng đã tồn tại');
   const data = { code, name, barcode: $('#p-bar').value.trim(), cat: $('#p-cat').value.trim(), unit: $('#p-unit').value.trim() || 'cái', cost: num($('#p-cost').value), price: num($('#p-price').value), price2: num($('#p-price2').value), active: $('#p-active').checked };
   if (id) Object.assign(prod(id), data);
-  else DB.products.push({ id: uid(), ...data, stock: numQ($('#p-stock').value) });
+  else { const st = numQ($('#p-stock').value); DB.products.push({ id: uid(), ...data, stock0: st, stock: st }); }
   save(); closeModal(); render(); toast('Đã lưu');
 }
 function delProduct(id) {
@@ -698,8 +784,10 @@ function importProducts(file) {
       const data = { name };
       if (g('cat')) data.cat = g('cat'); if (g('unit')) data.unit = g('unit'); if (g('barcode')) data.barcode = g('barcode');
       ['cost', 'price', 'price2'].forEach(k => { if (g(k)) data[k] = num(g(k)); });
-      if (ex) { Object.assign(ex, data); if (g('stock')) ex.stock = numQ(g('stock')); upd++; }
-      else { DB.products.push(Object.assign({ id: uid(), code: code || nextCode('SP'), cat: '', unit: 'kg', cost: 0, price: 0, price2: 0, barcode: '', active: true, stock: numQ(g('stock')) }, data)); add++; }
+      if (ex) { Object.assign(ex, data);
+        if (g('stock')) { const real = numQ(g('stock')), diff = +(real - ex.stock).toFixed(3); if (diff) DB.checks.push({ id: uid(), code: nextCode('KK'), kind: 'kiem', date: Date.now(), pid: ex.id, name: ex.name, before: ex.stock, after: real, diff, value: diff * ex.cost, note: 'Cập nhật từ file Excel' }); ex.stock = real; }
+        upd++; }
+      else { DB.products.push(Object.assign({ id: uid(), code: code || nextCode('SP'), cat: '', unit: 'kg', cost: 0, price: 0, price2: 0, barcode: '', active: true, stock0: numQ(g('stock')), stock: numQ(g('stock')) }, data)); add++; }
     });
     save(); render(); alert(`Đã nhập: ${add} hàng mới, cập nhật ${upd} hàng.`);
   };
@@ -821,7 +909,7 @@ function savePartner(type, id, from) {
   const data = { name, phone: $('#k-phone').value.trim(), code: $('#k-code').value.trim() || (id ? partner(id).code : nextCode(type === 'kh' ? 'KH' : 'NCC')), address: $('#k-addr').value.trim(), note: $('#k-note').value.trim(), group: $('#k-group') ? $('#k-group').value : '' };
   let pid = id;
   if (id) Object.assign(partner(id), data);
-  else { pid = uid(); DB.partners.push({ id: pid, type, ...data, debt: num($('#k-debt').value), created: Date.now() }); }
+  else { pid = uid(); const d0 = num($('#k-debt').value); DB.partners.push({ id: pid, type, ...data, debt0: d0, debt: d0, created: Date.now() }); }
   save();
   if (from === 'po') { PO.sup = pid; return drawPO(); }
   closeModal();
@@ -993,6 +1081,11 @@ VIEWS['cai-dat'] = function () {
     <p class="small mut">Điền để hiện mã VietQR khi khách chọn Chuyển khoản. Mã ngân hàng ví dụ: VCB, TCB, MB, ACB, BIDV, VPB, ICB (VietinBank)…</p>
     <div class="grid2">${f('bankBin', 'Mã ngân hàng')}${f('bankAcc', 'Số tài khoản')}</div>${f('bankName', 'Tên chủ tài khoản')}</div>
   <button class="btn pri big" onclick="saveSettings()">Lưu cài đặt</button>
+  <div class="card" style="margin:20px 0 14px"><div class="row"><h2 class="sp" style="margin:0">Người dùng & mã PIN</h2><button class="btn pri" onclick="staffForm()">+ Thêm</button></div>
+    ${activeStaff().length ? `<div class="tw" style="margin-top:10px"><table class="t"><tr><th>Tên</th><th>Vai trò</th><th></th></tr>${activeStaff().map(u => `<tr><td>${esc(u.name)}${curUser() && curUser().id === u.id ? ' <span class="tag ok">đang dùng</span>' : ''}</td><td>${ROLES[u.role]}</td><td class="right"><button class="btn sm" onclick="staffForm('${u.id}')">Sửa</button></td></tr>`).join('')}</table></div>`
+      : '<p class="small mut">Chưa bật đăng nhập: ai mở máy cũng dùng được toàn bộ. Thêm người dùng đầu tiên (Chủ cửa hàng) để bật đăng nhập bằng mã PIN, rồi thêm nhân viên.</p>'}
+    <p class="small mut">Mã PIN dùng để phân biệt người bán và giới hạn chức năng của nhân viên trên máy, không thay thế mật khẩu tài khoản.</p></div>
+  ${window.Sync ? Sync.settingsCard() : ''}
   <div class="card" style="margin:20px 0 14px"><h2>Sao lưu dữ liệu</h2>
     <p class="small mut">Dữ liệu đang lưu trên thiết bị này. Hãy tải file sao lưu thường xuyên (ví dụ cuối mỗi ngày) và cất vào Google Drive / Zalo. Dùng file này để chuyển dữ liệu sang máy khác.</p>
     <div class="row"><button class="btn pri" onclick="backup()">⬇ Tải file sao lưu</button>
@@ -1017,7 +1110,7 @@ function restore(file) {
   r.onload = () => {
     try { const d = JSON.parse(r.result); if (!d.v || !Array.isArray(d.products)) throw 0;
       if (!confirmBox(`Khôi phục sẽ GHI ĐÈ dữ liệu hiện tại bằng file sao lưu (${d.products.length} hàng hóa, ${(d.invoices || []).length} hóa đơn). Tiếp tục?`)) return;
-      DB = Object.assign(emptyDB(), d); save(); loadDrafts(); render(); toast('Đã khôi phục dữ liệu');
+      DB = Object.assign(emptyDB(), d); migrate(); save(); loadDrafts(); render(); toast('Đã khôi phục dữ liệu');
     } catch (e) { alert('File không hợp lệ'); }
   };
   r.readAsText(file);
@@ -1025,8 +1118,8 @@ function restore(file) {
 function wipe(all) {
   if (!confirmBox(all ? 'XÓA SẠCH mọi dữ liệu? Không thể hoàn tác. Hãy sao lưu trước!' : 'Xóa mọi hóa đơn, phiếu nhập, sổ quỹ, công nợ? Hàng hóa và khách vẫn giữ.')) return;
   if (prompt('Gõ XOA để xác nhận') !== 'XOA') return;
-  if (all) { DB = emptyDB(); loadDrafts(); }
-  else { DB.invoices = []; DB.purchases = []; DB.cash = []; DB.checks = []; DB.returns = []; DB.drafts = null; loadDrafts(); DB.partners.forEach(p => p.debt = 0); }
+  if (all) { DB = emptyDB(); DB.ledger = 1; loadDrafts(); }
+  else { DB.products.forEach(p => p.stock0 = p.stock); DB.partners.forEach(p => p.debt0 = 0); DB.invoices = []; DB.purchases = []; DB.cash = []; DB.checks = []; DB.returns = []; DB.drafts = null; loadDrafts(); DB.partners.forEach(p => p.debt = 0); }
   save(); render(); toast('Đã xóa');
 }
 function exportCSV(kind) {
@@ -1039,6 +1132,171 @@ function exportCSV(kind) {
   download(`${kind}-${isoDay(Date.now())}.csv`, '﻿' + rows.map(r => r.map(cell).join(',')).join('\n'), 'text/csv;charset=utf-8');
 }
 
+/* ============ ĐỒNG BỘ NHIỀU MÁY (Supabase) ============
+   Mỗi chứng từ / hàng hóa / khách… là một dòng trong bảng ak_records.
+   Máy chỉ gửi những dòng đã thay đổi, rồi tải về những dòng mới theo số thứ tự rev.
+   Mất mạng vẫn bán bình thường; có mạng lại thì tự gửi phần còn thiếu. */
+const SYNC_KEY = 'akpos_sync';
+const SYNC_KINDS = ['products', 'partners', 'invoices', 'purchases', 'cash', 'checks', 'returns', 'staff'];
+const DERIVED = { products: ['stock'], partners: ['debt'] };
+function devTag() { try { return (JSON.parse(localStorage.getItem(SYNC_KEY)) || {}).tag || ''; } catch (e) { return ''; } }
+const Sync = (() => {
+  let S = {}; try { S = JSON.parse(localStorage.getItem(SYNC_KEY)) || {}; } catch (e) { }
+  let timer = null, busy = false, again = false, status = { state: 'idle', msg: '' };
+  const persist = () => localStorage.setItem(SYNC_KEY, JSON.stringify(S));
+  const on = () => !!(S.url && S.key && S.refresh && S.uid);
+  const stable = v => Array.isArray(v) ? '[' + v.map(stable).join(',') + ']' : v && typeof v === 'object' ? '{' + Object.keys(v).sort().map(k => JSON.stringify(k) + ':' + stable(v[k])).join(',') + '}' : JSON.stringify(v);
+  const fnv = str => { let h = 0x811c9dc5; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h.toString(36) + str.length.toString(36); };
+  const strip = (kind, r) => { const c = { ...r }; (DERIVED[kind] || []).forEach(k => delete c[k]); return c; };
+  const settingsData = () => { const c = { ...DB.settings }; return c; };
+  function localRecords() {
+    const out = {};
+    SYNC_KINDS.forEach(k => (DB[k] || []).forEach(r => { out[k + '/' + r.id] = { kind: k, id: r.id, data: strip(k, r) }; }));
+    out['settings/main'] = { kind: 'settings', id: 'main', data: settingsData() };
+    return out;
+  }
+  function pending() {
+    if (!on()) return [];
+    const loc = localRecords(), H = S.hashes || {}, out = [];
+    for (const key in loc) { const h = fnv(stable(loc[key].data)); if (H[key] !== h) out.push({ ...loc[key], h, key }); }
+    for (const key in H) if (!loc[key] && H[key] !== 'x') { const [kind, ...rest] = key.split('/'); out.push({ kind, id: rest.join('/'), data: null, deleted: true, h: 'x', key }); }
+    return out;
+  }
+  async function api(path, opt = {}, retry = true) {
+    if (S.exp && Date.now() > S.exp - 60e3) await refresh();
+    const res = await fetch(S.url + path, { ...opt, headers: { apikey: S.key, Authorization: 'Bearer ' + S.access, 'Content-Type': 'application/json', ...(opt.headers || {}) } });
+    if (res.status === 401 && retry) { await refresh(); return api(path, opt, false); }
+    if (!res.ok) throw new Error('Máy chủ báo lỗi ' + res.status + ': ' + (await res.text()).slice(0, 200));
+    return res;
+  }
+  async function auth(kind, body) {
+    const res = await fetch(S.url + '/auth/v1/' + kind, { method: 'POST', headers: { apikey: S.key, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const j = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(j.error_description || j.msg || j.message || ('Lỗi đăng nhập ' + res.status));
+    return j;
+  }
+  function setSession(j) { S.access = j.access_token; S.refresh = j.refresh_token; S.exp = Date.now() + (j.expires_in || 3600) * 1000; S.uid = j.user && j.user.id || S.uid; persist(); }
+  async function refresh() {
+    const j = await auth('token?grant_type=refresh_token', { refresh_token: S.refresh }).catch(e => { if (/invalid|expired|not found/i.test(e.message)) { S.refresh = ''; persist(); } throw e; });
+    setSession(j);
+  }
+  function apply(rows) {
+    const H = S.hashes || (S.hashes = {}); const mine = pendingKeys(); let changed = 0; const tag = S.tag;
+    for (const r of rows) {
+      const key = r.kind + '/' + r.id;
+      if (mine.has(key)) continue; // máy này đang có sửa đổi chưa gửi: giữ bản của máy, lát nữa gửi lên
+      if (!r.deleted && r.data && H[key] === fnv(stable(r.data))) continue; // đã có đúng bản này
+      if (r.kind === 'settings') { if (r.data) { Object.assign(DB.settings, r.data); H[key] = fnv(stable(settingsData())); changed++; } continue; }
+      if (!SYNC_KINDS.includes(r.kind)) continue;
+      const arr = DB[r.kind] || (DB[r.kind] = []); const i = arr.findIndex(x => x.id === r.id);
+      if (r.deleted) { if (i >= 0) { arr.splice(i, 1); changed++; } H[key] = 'x'; continue; }
+      if (i >= 0) arr[i] = { ...arr[i], ...r.data }; else arr.push(r.data);
+      const rec = arr[i >= 0 ? i : arr.length - 1];
+      H[key] = fnv(stable(strip(r.kind, rec))); changed++;
+      const m = tag && String(rec.code || '').match(new RegExp('^([A-Z]+)' + tag + '(\\d{6})$'));
+      if (m) DB.seq[m[1]] = Math.max(DB.seq[m[1]] || 0, +m[2]);
+    }
+    return changed;
+  }
+  let _pk = null; const pendingKeys = () => _pk || new Set();
+  async function pull() {
+    let total = 0;
+    for (; ;) {
+      const res = await api(`/rest/v1/ak_records?select=kind,id,data,deleted,rev,updated_at&rev=gt.${S.rev || 0}&order=rev.asc&limit=1000`);
+      const rows = await res.json(); if (!rows.length) break;
+      const now = Date.parse(res.headers.get('date') || '') || Date.now();
+      total += apply(rows);
+      // Chỉ tiến con trỏ qua các dòng đã cũ hơn 10 giây để không bỏ sót dòng đang ghi dở.
+      let safe = S.rev || 0; for (const r of rows) if (Date.parse(r.updated_at) < now - 10e3) safe = Math.max(safe, r.rev); else break;
+      const last = rows[rows.length - 1].rev; S.rev = safe; persist();
+      if (rows.length < 1000 || safe < last) break;
+    }
+    return total;
+  }
+  async function push() {
+    const list = pending(); if (!list.length) return 0;
+    for (let i = 0; i < list.length; i += 200) {
+      const chunk = list.slice(i, i + 200);
+      await api('/rest/v1/ak_records?on_conflict=store,kind,id', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+        body: JSON.stringify(chunk.map(r => ({ store: S.uid, kind: r.kind, id: r.id, data: r.data, deleted: !!r.deleted, device: S.tag || '' }))) });
+      const H = S.hashes || (S.hashes = {}); chunk.forEach(r => H[r.key] = r.h); persist();
+    }
+    return list.length;
+  }
+  async function run() {
+    if (!on()) return;
+    if (busy) { again = true; return; }
+    if (!navigator.onLine) { status = { state: 'off', msg: 'Mất mạng – sẽ tự đồng bộ khi có mạng' }; paint(); return; }
+    busy = true; status = { state: 'run', msg: 'Đang đồng bộ…' }; paint();
+    try {
+      const sent = await push();
+      _pk = new Set(pending().map(r => r.key));
+      const got = await pull(); _pk = null;
+      if (got) { recompute(); localStorage.setItem(KEY, JSON.stringify(DB)); if (!$('#modal-root').innerHTML && !document.activeElement.matches('input,select,textarea')) render(); }
+      S.last = Date.now(); persist();
+      status = { state: 'ok', msg: 'Đã đồng bộ ' + dtStr(S.last) + (sent || got ? ` (gửi ${sent}, nhận ${got})` : '') };
+    } catch (e) { _pk = null; status = { state: 'err', msg: e.message || String(e) }; }
+    busy = false; paint();
+    if (again) { again = false; setTimeout(run, 300); }
+  }
+  function schedule() { if (!on()) return; clearTimeout(timer); timer = setTimeout(run, 1500); }
+  function paint() { const b = document.getElementById('sync-badge'); if (b) b.outerHTML = badge(); const c = document.getElementById('sync-status'); if (c) c.textContent = status.msg; }
+  function badge() {
+    if (!on()) return '';
+    const n = pending().length; const ic = { ok: '☁️', run: '🔄', err: '⚠️', off: '📴', idle: '☁️' }[status.state];
+    return `<a id="sync-badge" class="sync" href="#cai-dat" title="${esc(status.msg)}"><span class="ico">${ic}</span>${n ? n + ' chờ gửi' : status.state === 'err' ? 'Lỗi đồng bộ' : status.state === 'off' ? 'Mất mạng' : 'Đã đồng bộ'}</a>`;
+  }
+  async function connect(signup) {
+    const url = $('#sy-url').value.trim().replace(/\/+$/, ''), key = $('#sy-key').value.trim(), email = $('#sy-email').value.trim(), pass = $('#sy-pass').value, tag = $('#sy-tag').value.trim().toUpperCase();
+    if (!/^https?:\/\//.test(url) || !key || !email || !pass) return alert('Điền đủ địa chỉ máy chủ, khóa, email và mật khẩu');
+    if (!/^[A-Z]{1,2}$/.test(tag)) return alert('Mã máy là 1–2 chữ cái (A, B, C…), mỗi máy một mã khác nhau');
+    Object.assign(S, { url, key, email, tag, rev: 0, hashes: {} });
+    try {
+      if (signup) {
+        const j = await auth('signup', { email, password: pass });
+        if (!j.access_token) { persist(); return alert('Đã tạo tài khoản. Hãy mở email để xác nhận, rồi bấm “Đăng nhập & kết nối”.'); }
+        setSession(j);
+      } else setSession(await auth('token?grant_type=password', { email, password: pass }));
+      const res = await api('/rest/v1/ak_records?select=id&limit=1'); const cloudHas = (await res.json()).length > 0;
+      if (cloudHas) {
+        const localHas = DB.invoices.length || DB.purchases.length || DB.partners.length;
+        if (localHas && !confirmBox('Trên mạng đã có dữ liệu cửa hàng. Máy này sẽ dùng dữ liệu trên mạng, dữ liệu riêng của máy này sẽ được thay thế (một file sao lưu sẽ được tải xuống trước). Tiếp tục?')) { disconnect(true); return; }
+        if (localHas) backup();
+        const keepDrafts = null; DB = emptyDB(); DB.ledger = 1; DB.drafts = keepDrafts; loadDrafts();
+        localStorage.setItem(KEY, JSON.stringify(DB));
+      }
+      persist(); await run();
+      if (status.state === 'err') throw new Error(status.msg);
+      render(); toast(cloudHas ? 'Đã tải dữ liệu cửa hàng về máy' : 'Đã đưa dữ liệu máy này lên mạng');
+    } catch (e) { alert('Không kết nối được: ' + (e.message || e)); S.refresh = ''; persist(); render(); }
+  }
+  function disconnect(silent) {
+    if (!silent && !confirmBox('Ngắt đồng bộ trên máy này? Dữ liệu vẫn còn trên máy và trên mạng.')) return;
+    const keep = { url: S.url, key: S.key, email: S.email, tag: S.tag }; S = keep; persist(); status = { state: 'idle', msg: '' }; render();
+  }
+  function settingsCard() {
+    const n = pending().length;
+    if (on()) return `<div class="card" style="margin:20px 0 14px"><h2>Đồng bộ nhiều máy</h2>
+      <p>Đang kết nối tài khoản <b>${esc(S.email)}</b> · Máy <b>${esc(S.tag)}</b></p>
+      <p class="small" id="sync-status">${esc(status.msg || (S.last ? 'Đồng bộ lần cuối ' + dtStr(S.last) : ''))}</p>
+      <p class="small mut">${n ? n + ' thay đổi đang chờ gửi.' : 'Không có thay đổi chờ gửi.'} Tự đồng bộ mỗi 15 giây khi có mạng.</p>
+      <div class="row"><button class="btn pri" onclick="Sync.run()">Đồng bộ ngay</button><button class="btn bad" onclick="Sync.disconnect()">Ngắt kết nối máy này</button></div></div>`;
+    return `<div class="card" style="margin:20px 0 14px"><h2>Đồng bộ nhiều máy (iPad, điện thoại, máy tính)</h2>
+      <p class="small mut">Dùng máy chủ Supabase miễn phí. Làm theo file <b>HUONG-DAN-DONG-BO.md</b> để tạo máy chủ (khoảng 10 phút), rồi điền vào đây. Mỗi máy dùng chung email cửa hàng nhưng đặt <b>mã máy khác nhau</b>.</p>
+      <label class="f"><span>Địa chỉ máy chủ (Project URL)</span><input id="sy-url" class="in" placeholder="https://xxxx.supabase.co" value="${esc(S.url || '')}"></label>
+      <label class="f"><span>Khóa công khai (anon / publishable key)</span><input id="sy-key" class="in" value="${esc(S.key || '')}"></label>
+      <div class="grid2"><label class="f"><span>Email tài khoản cửa hàng</span><input id="sy-email" class="in" type="email" value="${esc(S.email || '')}"></label>
+      <label class="f"><span>Mật khẩu</span><input id="sy-pass" class="in" type="password" autocomplete="current-password"></label></div>
+      <label class="f"><span>Mã máy (A, B, C… mỗi máy một mã)</span><input id="sy-tag" class="in" style="max-width:120px" maxlength="2" value="${esc(S.tag || 'A')}"></label>
+      <div class="row"><button class="btn pri" onclick="Sync.connect(false)">Đăng nhập & kết nối</button><button class="btn" onclick="Sync.connect(true)">Tạo tài khoản cửa hàng mới</button></div></div>`;
+  }
+  setInterval(() => { if (on() && !document.hidden) run(); }, 15000);
+  window.addEventListener('online', () => run());
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) run(); });
+  return { run, schedule, badge, settingsCard, connect, disconnect, pending, on, _state: () => S };
+})();
+window.Sync = Sync;
+
 /* ============ KHỞI ĐỘNG ============ */
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') closeModal();
@@ -1046,9 +1304,10 @@ document.addEventListener('keydown', e => {
   if (e.key === 'F3' && route() === 'ban-hang' && !$('#modal-root').innerHTML) { e.preventDefault(); newTab(); }
   if (e.key === 'F9' && route() === 'ban-hang' && !$('#modal-root').innerHTML) { e.preventDefault(); checkout(true); }
 });
-window.addEventListener('storage', e => { if (e.key === KEY) { DB = load(); loadDrafts(); render(); } });
+window.addEventListener('storage', e => { if (e.key === KEY) { DB = load(); migrate(); loadDrafts(); render(); } });
 loadDrafts();
 render();
+Sync.run();
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => { });
 </script>
 </body>
