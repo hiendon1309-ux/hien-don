@@ -170,6 +170,12 @@ table.t tr.click:hover td{background:#f5fafd}
 'use strict';
 /* ============ DỮ LIỆU ============ */
 const KEY = 'akpos_v1';
+// Một số khung xem trước (trong ứng dụng chat, email…) chặn lưu trữ của trình duyệt.
+// Khi đó phần mềm vẫn chạy để xem thử, dữ liệu chỉ giữ tạm trong bộ nhớ.
+const STORE = (() => {
+  try { const t = '__akpos_test'; window.localStorage.setItem(t, '1'); window.localStorage.removeItem(t); return window.localStorage; }
+  catch (e) { const m = {}; return { mem: true, getItem: k => (k in m ? m[k] : null), setItem: (k, v) => { m[k] = String(v); }, removeItem: k => { delete m[k]; }, clear: () => { for (const k in m) delete m[k]; } }; }
+})();
 const UNITS_WEIGHT = ['kg', 'lạng', 'g'];
 const NAV = [
   ['ban-hang', '🛒', 'Bán hàng'],
@@ -238,7 +244,7 @@ function catalogUpgrade() {
 }
 function load() {
   try {
-    const d = JSON.parse(localStorage.getItem(KEY));
+    const d = JSON.parse(STORE.getItem(KEY));
     if (d && d.v) return Object.assign(emptyDB(), d, { settings: Object.assign(emptyDB().settings, d.settings) });
   } catch (e) { }
   const d = emptyDB(); d.products = sampleProducts(); d.catalogVer = CATALOG_VER; d.ledger = 1; d.firstRun = true; return d;
@@ -273,8 +279,8 @@ migrate();
 catalogUpgrade();
 function save() {
   recompute();
-  try { localStorage.setItem(KEY, JSON.stringify(DB)); if (window.Sync) Sync.schedule(); }
-  catch (e) { alert('Không lưu được dữ liệu (bộ nhớ đầy?). Hãy sao lưu và xóa bớt dữ liệu cũ.'); }
+  try { STORE.setItem(KEY, JSON.stringify(DB)); if (window.Sync) Sync.schedule(); }
+  catch (e) { if (!window._saveWarned) { window._saveWarned = true; alert('Không lưu được dữ liệu (bộ nhớ đầy?). Hãy sao lưu và xóa bớt dữ liệu cũ.'); } }
 }
 save();
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => { });
@@ -333,7 +339,7 @@ const ROLES = { chu: 'Chủ cửa hàng (toàn quyền)', nv: 'Nhân viên bán 
 const NV_ROUTES = ['ban-hang', 'hoa-don', 'khach-hang', 'hang-hoa'];
 const hashPin = pin => { let h = 0x811c9dc5; for (const c of 'akpos|' + pin) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; } return h.toString(16); };
 const activeStaff = () => (DB.staff || []).filter(u => u.active !== false);
-function curUser() { if (!activeStaff().length) return null; const id = localStorage.getItem('akpos_user'); return activeStaff().find(u => u.id === id) || null; }
+function curUser() { if (!activeStaff().length) return null; const id = STORE.getItem('akpos_user'); return activeStaff().find(u => u.id === id) || null; }
 const isOwner = () => { const u = curUser(); return !activeStaff().length || (u && u.role === 'chu'); };
 const canRoute = r => isOwner() || NV_ROUTES.includes(r);
 function lockScreen(sel) {
@@ -351,9 +357,9 @@ function pinKey(k) { const i = $('#w-q'); i.value = k === '⌫' ? i.value.slice(
 function unlock(id) {
   const u = activeStaff().find(x => x.id === id);
   if (!u || u.pin !== hashPin($('#w-q').value)) { $('#w-q').value = ''; return toast('Sai mã PIN'); }
-  localStorage.setItem('akpos_user', id); $('#lock').remove(); render();
+  STORE.setItem('akpos_user', id); $('#lock').remove(); render();
 }
-function logout() { localStorage.removeItem('akpos_user'); closeModal(); lockScreen(); }
+function logout() { STORE.removeItem('akpos_user'); closeModal(); lockScreen(); }
 function checkLock() { if (activeStaff().length && !curUser()) { lockScreen(); return true; } const l = $('#lock'); if (l) l.remove(); return false; }
 function staffForm(id) {
   const u = id ? DB.staff.find(x => x.id === id) : { name: '', role: activeStaff().some(x => x.role === 'chu') ? 'nv' : 'chu', active: true };
@@ -372,7 +378,7 @@ function saveStaff(id) {
   if ((!id || pin) && !/^\d{4,6}$/.test(pin)) return alert('Mã PIN gồm 4 đến 6 chữ số');
   const first = !activeStaff().length;
   if (id) { const u = DB.staff.find(x => x.id === id); u.name = name; u.role = role; if (pin) u.pin = hashPin(pin); }
-  else { const u = { id: uid(), name, role, pin: hashPin(pin), active: true }; DB.staff.push(u); if (first) localStorage.setItem('akpos_user', u.id); }
+  else { const u = { id: uid(), name, role, pin: hashPin(pin), active: true }; DB.staff.push(u); if (first) STORE.setItem('akpos_user', u.id); }
   save(); closeModal(); render(); toast(first ? 'Đã bật đăng nhập bằng PIN' : 'Đã lưu');
 }
 function delStaff(id) { if (!confirmBox('Xóa người dùng này?')) return; DB.staff.find(x => x.id === id).active = false; save(); closeModal(); render(); }
@@ -1161,11 +1167,11 @@ function exportCSV(kind) {
 const SYNC_KEY = 'akpos_sync';
 const SYNC_KINDS = ['products', 'partners', 'invoices', 'purchases', 'cash', 'checks', 'returns', 'staff'];
 const DERIVED = { products: ['stock'], partners: ['debt'] };
-function devTag() { try { return (JSON.parse(localStorage.getItem(SYNC_KEY)) || {}).tag || ''; } catch (e) { return ''; } }
+function devTag() { try { return (JSON.parse(STORE.getItem(SYNC_KEY)) || {}).tag || ''; } catch (e) { return ''; } }
 const Sync = (() => {
-  let S = {}; try { S = JSON.parse(localStorage.getItem(SYNC_KEY)) || {}; } catch (e) { }
+  let S = {}; try { S = JSON.parse(STORE.getItem(SYNC_KEY)) || {}; } catch (e) { }
   let timer = null, busy = false, again = false, status = { state: 'idle', msg: '' };
-  const persist = () => localStorage.setItem(SYNC_KEY, JSON.stringify(S));
+  const persist = () => STORE.setItem(SYNC_KEY, JSON.stringify(S));
   const on = () => !!(S.url && S.key && S.refresh && S.uid);
   const stable = v => Array.isArray(v) ? '[' + v.map(stable).join(',') + ']' : v && typeof v === 'object' ? '{' + Object.keys(v).sort().map(k => JSON.stringify(k) + ':' + stable(v[k])).join(',') + '}' : JSON.stringify(v);
   const fnv = str => { let h = 0x811c9dc5; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h.toString(36) + str.length.toString(36); };
@@ -1254,7 +1260,7 @@ const Sync = (() => {
       const sent = await push();
       _pk = new Set(pending().map(r => r.key));
       const got = await pull(); _pk = null;
-      if (got) { recompute(); localStorage.setItem(KEY, JSON.stringify(DB)); if (!$('#modal-root').innerHTML && !document.activeElement.matches('input,select,textarea')) render(); }
+      if (got) { recompute(); STORE.setItem(KEY, JSON.stringify(DB)); if (!$('#modal-root').innerHTML && !document.activeElement.matches('input,select,textarea')) render(); }
       S.last = Date.now(); persist();
       status = { state: 'ok', msg: 'Đã đồng bộ ' + dtStr(S.last) + (sent || got ? ` (gửi ${sent}, nhận ${got})` : '') };
     } catch (e) { _pk = null; status = { state: 'err', msg: e.message || String(e) }; }
@@ -1285,7 +1291,7 @@ const Sync = (() => {
         if (localHas && !confirmBox('Trên mạng đã có dữ liệu cửa hàng. Máy này sẽ dùng dữ liệu trên mạng, dữ liệu riêng của máy này sẽ được thay thế (một file sao lưu sẽ được tải xuống trước). Tiếp tục?')) { disconnect(true); return; }
         if (localHas) backup();
         const keepDrafts = null; DB = emptyDB(); DB.ledger = 1; DB.drafts = keepDrafts; loadDrafts();
-        localStorage.setItem(KEY, JSON.stringify(DB));
+        STORE.setItem(KEY, JSON.stringify(DB));
       }
       persist(); await run();
       if (status.state === 'err') throw new Error(status.msg);
@@ -1330,6 +1336,8 @@ window.addEventListener('storage', e => { if (e.key === KEY) { DB = load(); migr
 loadDrafts();
 render();
 Sync.run();
+if (STORE.mem) { const d = document.createElement('div'); d.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:70;background:#fdf0d5;color:#8a5304;padding:8px 14px;font-size:14px;text-align:center;border-bottom:1px solid #f3d9a4';
+  d.innerHTML = '⚠️ Đang mở trong khung xem trước nên <b>dữ liệu sẽ không được lưu</b>. Hãy tải file về và mở bằng Chrome / Edge / Safari, hoặc mở bằng địa chỉ web của cửa hàng. <button class="btn sm" onclick="this.parentNode.remove()">Đóng</button>'; document.body.appendChild(d); }
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => { });
 </script>
 </body>
