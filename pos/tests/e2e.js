@@ -10,7 +10,7 @@ const srv = http.createServer((q, r) => {
   fs.createReadStream(f).pipe(r);
 });
 const FIXTURE = (() => { const P = (code, name, cat, unit, cost, price, stock) => ({ id: 'fx-' + code, code, name, cat, unit, cost, price, price2: 0, stock0: stock, stock, barcode: '', active: true });
-  return { v: 1, ledger: 1, catalogVer: 2, firstRun: true, settings: {}, seq: {}, partners: [], invoices: [], purchases: [], cash: [], checks: [], returns: [], staff: [], products: [
+  return { v: 1, ledger: 1, catalogVer: 99, firstRun: true, settings: {}, seq: {}, partners: [], invoices: [], purchases: [], cash: [], checks: [], returns: [], staff: [], products: [
   P('TOM01', 'Tôm hùm bông', 'Tôm', 'kg', 1500000, 1850000, 8), P('TOM02', 'Tôm sú sống', 'Tôm', 'kg', 380000, 480000, 15), P('TOM03', 'Tôm càng xanh', 'Tôm', 'kg', 320000, 420000, 12),
   P('CUA01', 'Cua thịt Cà Mau', 'Cua – Ghẹ', 'kg', 450000, 580000, 10), P('CUA02', 'Ghẹ xanh', 'Cua – Ghẹ', 'kg', 400000, 520000, 9), P('CUA03', 'Cua hoàng đế', 'Cua – Ghẹ', 'kg', 2200000, 2700000, 4),
   P('OC01', 'Ốc hương', 'Ốc – Ngao – Sò', 'kg', 300000, 390000, 14), P('OC02', 'Ngao trắng', 'Ốc – Ngao – Sò', 'kg', 35000, 55000, 40), P('OC03', 'Sò điệp', 'Ốc – Ngao – Sò', 'kg', 90000, 130000, 20),
@@ -168,7 +168,7 @@ const eq = (a, b, m) => ok(Math.abs(a - b) < 1e-6, `${m} (được ${a}, cần $
   console.log('F14 Bảng giá thật của cửa hàng');
   const n = await b.newPage(); n.on('pageerror', e => errs.push('catalog: ' + e.message)); n.on('dialog', d => d.accept());
   await n.goto(U); await n.evaluate(() => localStorage.clear()); await n.reload(); await n.click('text=Bắt đầu bán hàng');
-  eq(await n.evaluate(() => DB.products.length), 55, 'Máy mới: nạp đủ 55 mặt hàng');
+  eq(await n.evaluate(() => DB.products.length), 56, 'Máy mới: nạp đủ 56 mặt hàng');
   eq(await n.evaluate(() => DB.products.find(x => x.name === 'Mực khô VIP').price), 1450000, 'Mực khô VIP 145k/lạng → 1.450.000/kg');
   eq(await n.evaluate(() => DB.products.find(x => x.name === 'Cá bò').price), 250000, 'Cá bò 25k/lạng → 250.000/kg');
   eq(await n.evaluate(() => DB.products.find(x => x.name === 'Nõn tôm khô').price), 950000, 'Nõn tôm khô 95k/lạng → 950.000/kg');
@@ -187,8 +187,15 @@ const eq = (a, b, m) => ok(Math.abs(a - b) < 1e-6, `${m} (được ${a}, cần $
   ok(r.old && r.old.active === false && r.old.code === 'TOM02-CU' && r.old.stock === 4, 'Hàng mẫu đã bán giữ lại, ngừng bán, tồn vẫn đúng (5 − 1 = 4)');
   ok(r.own, 'Hàng chủ cửa hàng tự thêm được giữ nguyên');
   ok(r.su && r.su.name === 'Tôm sú' && r.su.price === 450000, 'Có Tôm sú 450.000 mới');
-  eq(r.len, 57, '55 mặt hàng mới + 1 hàng cũ đã bán + 1 hàng tự thêm');
-  await n.reload(); eq(await n.evaluate(() => DB.products.length), 57, 'Mở lại không bị thêm trùng');
+  eq(r.len, 58, '56 mặt hàng mới + 1 hàng cũ đã bán + 1 hàng tự thêm');
+  await n.reload(); eq(await n.evaluate(() => DB.products.length), 58, 'Mở lại không bị thêm trùng');
+
+  const v2 = { v: 1, ledger: 1, catalogVer: 2, settings: {}, seq: {}, partners: [], purchases: [], cash: [], checks: [], returns: [], invoices: [],
+    products: [{ id: 'seed-TOM03', code: 'TOM03', name: 'Tôm sú', cat: 'Tôm bơi', unit: 'kg', cost: 0, price: 460000, stock0: 0, stock: 0, active: true }] };
+  await n.evaluate(d => { localStorage.clear(); localStorage.setItem('akpos_v1', JSON.stringify(d)); }, v2); await n.reload();
+  const t4 = await n.evaluate(() => ({ len: DB.products.length, the: DB.products.find(x => x.code === 'TOM04'), su: DB.products.find(x => x.code === 'TOM03').price }));
+  ok(t4.len === 2 && t4.the && t4.the.name === 'Tôm thẻ' && t4.the.price === 300000 && t4.the.cat === 'Tôm bơi', 'Máy đang dùng: tự thêm Tôm thẻ 300.000/kg vào nhóm Tôm bơi');
+  eq(t4.su, 460000, 'Không đụng tới giá chủ cửa hàng đã sửa');
 
   ok(errs.length === 0, 'Không có lỗi JavaScript' + (errs.length ? ': ' + errs.join(' | ') : ''));
   console.log(`\nKết quả: ${pass} đạt, ${fail} lỗi`);

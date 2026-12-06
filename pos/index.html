@@ -197,7 +197,7 @@ function emptyDB() {
 // Bảng giá Chợ Hải Sản Anh Khoa (giá bán lẻ). Hàng tính theo lạng đã quy ra kg.
 // Giá vốn và tồn kho để 0: nhập hàng (mục Nhập hàng) sẽ tự cập nhật.
 const CATALOG = [
-  ['Tôm bơi', [['TOM01', 'Tôm hùm (4–5 lạng/con)', 'kg', 1300000], ['TOM02', 'Tôm càng xanh', 'kg', 330000], ['TOM03', 'Tôm sú', 'kg', 450000]]],
+  ['Tôm bơi', [['TOM01', 'Tôm hùm (4–5 lạng/con)', 'kg', 1300000], ['TOM02', 'Tôm càng xanh', 'kg', 330000], ['TOM03', 'Tôm sú', 'kg', 450000], ['TOM04', 'Tôm thẻ', 'kg', 300000]]],
   ['Ghẹ – Cua', [['GHE01', 'Ghẹ nhỡ', 'kg', 420000], ['GHE02', 'Ghẹ xanh to (4–5 con/kg)', 'kg', 530000], ['CUA01', 'Cua thịt (4–5 lạng/con)', 'kg', 430000], ['CUA02', 'Cua gạch (4–5 lạng/con)', 'kg', 590000]]],
   ['Ngao – Sò – Ốc', [['NGAO01', 'Ngao hoa to', 'kg', 150000], ['NGAO02', 'Ngao trắng', 'kg', 30000], ['NGAO03', 'Ngao mỡ to', 'kg', 110000], ['NGAO04', 'Ngao hai cùi', 'kg', 160000], ['SO01', 'Sò sần', 'kg', 150000], ['OC01', 'Ốc hương to', 'kg', 280000], ['SO02', 'Sò huyết', 'kg', 240000]]],
   ['Hàu', [['HAU01', 'Hàu to', 'kg', 45000], ['HAU02', 'Hàu nhập khẩu', 'kg', 65000], ['HAU03', 'Ruột hàu (gói 5 lạng)', 'gói', 70000], ['HAU04', 'Ruột hàu (gói 1 kg)', 'gói', 130000]]],
@@ -215,8 +215,15 @@ function sampleProducts() {
 }
 // Hàng mẫu của bản đầu tiên: được thay bằng bảng giá thật ở trên.
 const OLD_SAMPLE = { TOM01: 'Tôm hùm bông', TOM02: 'Tôm sú sống', TOM03: 'Tôm càng xanh', CUA01: 'Cua thịt Cà Mau', CUA02: 'Ghẹ xanh', CUA03: 'Cua hoàng đế', OC01: 'Ốc hương', OC02: 'Ngao trắng', OC03: 'Sò điệp', OC04: 'Hàu sữa', MUC01: 'Mực ống tươi', CA01: 'Cá song sống', DL01: 'Tôm nõn đông lạnh', DL02: 'Chả mực Hạ Long', DV01: 'Hấp / sơ chế' };
+// Mặt hàng thêm vào bảng giá ở các lần cập nhật sau (để máy đang dùng tự có thêm hàng mới).
+const CATALOG_VER = 3, CATALOG_ADDED = { 3: ['TOM04'] };
 function catalogUpgrade() {
-  if ((DB.catalogVer || 0) >= 2) return;
+  const ver = DB.catalogVer || 0; if (ver >= CATALOG_VER) return;
+  if (ver >= 2) {
+    const add = Object.entries(CATALOG_ADDED).filter(([v]) => +v > ver).flatMap(([, c]) => c);
+    sampleProducts().filter(p => add.includes(p.code) && !DB.products.some(x => x.id === p.id || x.code.toLowerCase() === p.code.toLowerCase())).forEach(p => DB.products.push(p));
+    DB.catalogVer = CATALOG_VER; return;
+  }
   const used = new Set();
   DB.invoices.forEach(i => i.items.forEach(l => used.add(l.pid))); DB.purchases.forEach(i => i.items.forEach(l => used.add(l.pid)));
   (DB.returns || []).forEach(r => r.items.forEach(l => used.add(l.pid))); DB.checks.forEach(c => used.add(c.pid));
@@ -227,14 +234,14 @@ function catalogUpgrade() {
   });
   const nm = x => String(x || '').toLowerCase().normalize('NFC'); const codes = new Set(DB.products.map(p => p.code.toLowerCase())), names = new Set(DB.products.map(p => nm(p.name)));
   sampleProducts().forEach(p => { if (!codes.has(p.code.toLowerCase()) && !names.has(nm(p.name)) && !DB.products.some(x => x.id === p.id)) DB.products.push(p); });
-  DB.catalogVer = 2;
+  DB.catalogVer = CATALOG_VER;
 }
 function load() {
   try {
     const d = JSON.parse(localStorage.getItem(KEY));
     if (d && d.v) return Object.assign(emptyDB(), d, { settings: Object.assign(emptyDB().settings, d.settings) });
   } catch (e) { }
-  const d = emptyDB(); d.products = sampleProducts(); d.catalogVer = 2; d.ledger = 1; d.firstRun = true; return d;
+  const d = emptyDB(); d.products = sampleProducts(); d.catalogVer = CATALOG_VER; d.ledger = 1; d.firstRun = true; return d;
 }
 let DB = load();
 /* Tồn kho và công nợ KHÔNG lưu trực tiếp mà tính lại từ các chứng từ
