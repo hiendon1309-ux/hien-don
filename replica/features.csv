@@ -1,0 +1,48 @@
+feature,area,priority,original,clone,notes
+Bán hàng: tìm hàng theo tên/mã + bấm chọn,ban hang,must,yes,yes,
+Bán hàng: quét mã vạch,ban hang,must,yes,yes,máy quét USB/Bluetooth dạng bàn phím
+Bán hàng: nhập số lượng lẻ (kg),ban hang,must,yes,yes,bàn phím cân riêng cho hàng kg
+Bán hàng: giảm giá theo hóa đơn (đ hoặc %),ban hang,must,yes,yes,
+Bán hàng: nhiều hình thức thanh toán + tiền thừa,ban hang,must,yes,yes,
+Bán hàng: ghi nợ khách,ban hang,must,yes,yes,
+Bán hàng: mở nhiều hóa đơn cùng lúc (tab),ban hang,must,yes,yes,đơn đang mở được giữ lại khi tắt máy
+Bán hàng: in hóa đơn K58/K80,ban hang,must,yes,yes,
+Bán hàng: mã QR chuyển khoản,ban hang,should,yes,yes,VietQR
+Bán hàng: giảm giá từng dòng hàng,ban hang,should,yes,partial,sửa đơn giá từng dòng
+Bán hàng: bảng giá sỉ / lẻ theo khách,ban hang,should,yes,yes,khách nhóm sỉ tự lấy giá sỉ
+Bán hàng: phím tắt bàn phím,ban hang,could,yes,yes,F2 F9
+Trả hàng (khách trả lại một phần hóa đơn),hoa don,must,yes,yes,hoàn tiền hoặc trừ công nợ
+Hủy hóa đơn + hoàn kho,hoa don,must,yes,yes,
+In lại hóa đơn,hoa don,must,yes,yes,
+Đặt hàng trước (đơn chờ giao),hoa don,should,yes,partial,dùng tab đơn lưu tạm
+Hàng hóa: thêm/sửa/ngừng kinh doanh,hang hoa,must,yes,yes,
+Hàng hóa: nhóm hàng + đơn vị tính,hang hoa,must,yes,yes,
+Hàng hóa: giá vốn bình quân,hang hoa,must,yes,yes,
+Hàng hóa: nhập danh sách từ Excel,hang hoa,should,yes,partial,file CSV (Excel → Lưu thành CSV); chưa đọc trực tiếp .xlsx
+Hàng hóa: in tem mã vạch,hang hoa,could,yes,no,
+Hàng hóa: nhiều đơn vị quy đổi (kg/thùng),hang hoa,could,yes,no,
+Hàng hóa: quản lý lô / hạn sử dụng,hang hoa,could,yes,no,
+Kho: nhập hàng từ nhà cung cấp,kho,must,yes,yes,
+Kho: kiểm kho / cân bằng kho,kho,must,yes,yes,
+Kho: xuất hủy (hàng chết / hỏng),kho,must,yes,yes,
+Kho: hủy phiếu nhập,kho,should,yes,yes,
+Kho: trả hàng nhà cung cấp,kho,could,yes,no,
+Kho: chuyển hàng giữa chi nhánh,kho,could,yes,skip,cửa hàng chỉ có 1 điểm bán
+Đối tác: khách hàng + lịch sử mua,doi tac,must,yes,yes,
+Đối tác: công nợ khách + thu nợ,doi tac,must,yes,yes,
+Đối tác: nhà cung cấp + công nợ + trả nợ,doi tac,must,yes,yes,
+Đối tác: tích điểm khách hàng,doi tac,could,yes,no,
+Sổ quỹ: phiếu thu / chi + tồn quỹ,so quy,must,yes,yes,
+Báo cáo: doanh thu / lợi nhuận theo kỳ,bao cao,must,yes,yes,
+Báo cáo: hàng bán chạy,bao cao,must,yes,yes,
+Báo cáo: báo cáo cuối ngày (in được),bao cao,must,yes,yes,
+Báo cáo: xuất Excel,bao cao,should,yes,yes,
+Hệ thống: dùng trên máy tính / iPad / điện thoại,he thong,must,yes,yes,PWA
+Hệ thống: nhiều máy dùng chung dữ liệu (đồng bộ đám mây),he thong,must,yes,no,cần máy chủ - giai đoạn 2
+Hệ thống: nhân viên + phân quyền,he thong,should,yes,no,cần máy chủ để có ý nghĩa - giai đoạn 2
+Hệ thống: bán khi mất mạng,he thong,should,yes,yes,
+Hệ thống: sao lưu / khôi phục,he thong,should,yes,yes,
+Hệ thống: kết nối sàn TMĐT (Shopee Lazada),he thong,could,yes,skip,cần API đối tác - ngoài phạm vi
+Hệ thống: hóa đơn điện tử,he thong,could,yes,skip,cần nhà cung cấp HĐĐT được cấp phép
+Hệ thống: giao hàng qua đối tác vận chuyển,he thong,could,yes,skip,mạng lưới đối tác của họ
+Không thu phí hàng tháng,khac,could,no,yes,điểm khác biệt

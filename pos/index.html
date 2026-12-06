@@ -59,6 +59,7 @@ label.f>span{display:block;font-size:13px;color:var(--mut);margin-bottom:4px}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}
 table.t{width:100%;border-collapse:collapse;background:#fff}
 table.t th,table.t td{padding:9px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
+table.t .right{text-align:right}
 table.t th{font-size:13px;color:var(--mut);font-weight:600;background:#f8fafc;position:sticky;top:0}
 table.t tr.click{cursor:pointer}
 table.t tr.click:hover td{background:#f5fafd}
@@ -186,7 +187,7 @@ function emptyDB() {
       footer: 'Cảm ơn quý khách! Hẹn gặp lại.', paper: 80,
       bankBin: '', bankAcc: '', bankName: '', openingCash: 0,
     },
-    seq: {}, products: [], partners: [], invoices: [], purchases: [], cash: [], checks: [],
+    seq: {}, products: [], partners: [], invoices: [], purchases: [], cash: [], checks: [], returns: [], drafts: null,
   };
 }
 function sampleProducts() {
@@ -289,7 +290,37 @@ window.addEventListener('hashchange', () => { closeModal(); render(); });
 const VIEWS = {};
 
 /* ============ BÁN HÀNG ============ */
-const POS = { q: '', cat: '', cart: [], cust: '', discount: 0, discPct: false, paid: null, method: 'cash', note: '', open: false };
+const POS = { q: '', cat: '', cart: [], cust: '', discount: 0, discPct: false, paid: null, method: 'cash', note: '', open: false, tabs: [], cur: 0 };
+const ORDER_FIELDS = ['cart', 'cust', 'discount', 'discPct', 'paid', 'method', 'note'];
+const blankOrder = () => ({ cart: [], cust: '', discount: 0, discPct: false, paid: null, method: 'cash', note: '' });
+const snapOrder = () => JSON.parse(JSON.stringify(Object.fromEntries(ORDER_FIELDS.map(k => [k, POS[k]]))));
+function loadDrafts() {
+  const d = DB.drafts;
+  POS.tabs = d && d.tabs && d.tabs.length ? d.tabs : [blankOrder()];
+  POS.cur = d && d.cur < POS.tabs.length ? d.cur : 0;
+  Object.assign(POS, JSON.parse(JSON.stringify(POS.tabs[POS.cur])));
+}
+function persistDrafts() { POS.tabs[POS.cur] = snapOrder(); DB.drafts = { tabs: POS.tabs, cur: POS.cur }; save(); }
+function switchTab(i) { POS.tabs[POS.cur] = snapOrder(); POS.cur = i; Object.assign(POS, JSON.parse(JSON.stringify(POS.tabs[i]))); drawCart(); }
+function newTab() { POS.tabs[POS.cur] = snapOrder(); POS.tabs.push(blankOrder()); switchTab(POS.tabs.length - 1); }
+function closeTab(i) {
+  if (POS.tabs[i].cart.length && !confirmBox('Đóng đơn này? Hàng trong đơn sẽ bị xóa.')) return;
+  POS.tabs[POS.cur] = snapOrder();
+  POS.tabs.splice(i, 1); if (!POS.tabs.length) POS.tabs.push(blankOrder());
+  POS.cur = Math.min(i <= POS.cur ? Math.max(0, POS.cur - 1) : POS.cur, POS.tabs.length - 1);
+  Object.assign(POS, JSON.parse(JSON.stringify(POS.tabs[POS.cur]))); drawCart();
+}
+function tabLabel(t, i) { const c = partner(t.cust); return c ? c.name : 'Đơn ' + (i + 1); }
+const isWholesale = cid => { const c = partner(cid); return !!(c && c.group === 'si'); };
+const priceFor = (p, cid) => isWholesale(cid) && p.price2 > 0 ? p.price2 : p.price;
+function setCust(cid) {
+  const was = POS.cust; POS.cust = cid;
+  if (isWholesale(was) !== isWholesale(cid)) {
+    POS.cart.forEach(l => { const p = prod(l.pid); if (p) l.price = priceFor(p, cid); });
+    if (POS.cart.length) toast(isWholesale(cid) ? 'Đã áp dụng giá sỉ' : 'Đã áp dụng giá lẻ');
+  }
+  POS.paid = null; drawCart();
+}
 
 VIEWS['ban-hang'] = function () {
   const cats = [...new Set(DB.products.filter(p => p.active !== false).map(p => p.cat).filter(Boolean))];
@@ -342,9 +373,10 @@ function addToCart(id, q) {
   const p = prod(id); if (!p) return;
   if (q == null && UNITS_WEIGHT.includes(p.unit)) return weighModal(id);
   q = q == null ? 1 : q;
-  const line = POS.cart.find(l => l.pid === id && l.price === p.price);
+  const price = priceFor(p, POS.cust);
+  const line = POS.cart.find(l => l.pid === id && l.price === price);
   if (line && !UNITS_WEIGHT.includes(p.unit)) line.qty += q;
-  else POS.cart.push({ pid: id, name: p.name, unit: p.unit, qty: q, price: p.price, cost: p.cost });
+  else POS.cart.push({ pid: id, name: p.name, unit: p.unit, qty: q, price, cost: p.cost });
   POS.paid = null; drawCart();
 }
 function weighModal(id) {
@@ -382,8 +414,10 @@ function drawCart() {
   $('#pos-r').innerHTML = `
   <div style="padding:10px 12px;border-bottom:1px solid var(--line)">
     <button class="btn m-only" style="width:100%;margin-bottom:8px" onclick="POS.open=false;$('#pos-r').classList.remove('open');drawCartToggle()">← Chọn thêm hàng</button>
-    <div class="row"><select class="in" style="flex:1" onchange="POS.cust=this.value;drawCart()">
-      <option value="">👤 Khách lẻ</option>${custs.map(k => `<option value="${k.id}" ${k.id === POS.cust ? 'selected' : ''}>${esc(k.name)}${k.phone ? ' – ' + esc(k.phone) : ''}</option>`).join('')}
+    <div class="chips" style="margin-bottom:8px">${POS.tabs.map((tb, i) => `<span class="chip ${i === POS.cur ? 'on' : ''}" style="display:inline-flex;gap:6px;align-items:center;cursor:pointer" onclick="switchTab(${i})">${esc(tabLabel(i === POS.cur ? POS : tb, i))}${(i === POS.cur ? POS : tb).cart.length ? ' (' + (i === POS.cur ? POS : tb).cart.length + ')' : ''}${POS.tabs.length > 1 ? `<b onclick="event.stopPropagation();closeTab(${i})" title="Đóng đơn">×</b>` : ''}</span>`).join('')}
+      <button class="chip" onclick="newTab()" title="Mở thêm đơn (F3)">+ Đơn mới</button></div>
+    <div class="row"><select class="in" style="flex:1" onchange="setCust(this.value)">
+      <option value="">👤 Khách lẻ</option>${custs.map(k => `<option value="${k.id}" ${k.id === POS.cust ? 'selected' : ''}>${esc(k.name)}${k.phone ? ' – ' + esc(k.phone) : ''}${k.group === 'si' ? ' (sỉ)' : ''}</option>`).join('')}
     </select><button class="btn" onclick="editPartner('kh',null,true)" title="Thêm khách">+</button></div>
     ${c && c.debt ? `<div class="small" style="margin-top:6px;color:var(--bad)">Đang nợ: ${money(c.debt)} đ</div>` : ''}
   </div>
@@ -416,6 +450,7 @@ function drawCart() {
     <button class="btn ok" onclick="checkout(false)" ${POS.cart.length ? '' : 'disabled'}>Thanh toán (không in)</button>
   </div>`;
   drawCartToggle();
+  persistDrafts();
 }
 function chgQty(i, d) { const l = POS.cart[i]; l.qty = Math.max(0, +(l.qty + d).toFixed(3)); if (!l.qty) POS.cart.splice(i, 1); POS.paid = null; drawCart(); }
 function setQty(i, v) { const q = numQ(v); if (q <= 0) POS.cart.splice(i, 1); else POS.cart[i].qty = q; POS.paid = null; drawCart(); }
@@ -438,6 +473,8 @@ function checkout(print) {
   if (paid > 0) DB.cash.push({ id: uid(), code: nextCode('TT'), date: inv.date, type: 'thu', amount: paid, method: POS.method, cat: 'Bán hàng', note: 'Thu tiền ' + inv.code, ref: inv.code, partner: POS.cust });
   save();
   resetPOS(); POS.open = false;
+  if (POS.tabs.length > 1) { POS.tabs.splice(POS.cur, 1); POS.cur = Math.min(POS.cur, POS.tabs.length - 1); Object.assign(POS, JSON.parse(JSON.stringify(POS.tabs[POS.cur]))); }
+  persistDrafts();
   toast('Đã thanh toán ' + inv.code);
   render();
   if (print) printInvoice(inv.id);
@@ -489,7 +526,7 @@ VIEWS['hoa-don'] = function () {
   <div class="tw"><table class="t"><tr><th>Mã</th><th>Thời gian</th><th>Khách hàng</th><th class="right">Tổng</th><th class="right hide-m">Đã trả</th><th>Trạng thái</th></tr>
   ${list.map(i => `<tr class="click" onclick="viewInvoice('${i.id}')"><td>${i.code}</td><td>${dtStr(i.date)}</td><td>${esc((partner(i.cust) || {}).name || 'Khách lẻ')}</td>
     <td class="right">${money(i.total)}</td><td class="right hide-m">${money(i.paid)}</td>
-    <td>${i.status === 'cancel' ? '<span class="tag bad">Đã hủy</span>' : i.debt ? '<span class="tag warn">Còn nợ</span>' : '<span class="tag ok">Hoàn thành</span>'}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">Chưa có hóa đơn</td></tr>'}
+    <td>${i.status === 'cancel' ? '<span class="tag bad">Đã hủy</span>' : i.debt ? '<span class="tag warn">Còn nợ</span>' : '<span class="tag ok">Hoàn thành</span>'}${invReturns(i.code).length ? ' <span class="tag warn">Có trả hàng</span>' : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">Chưa có hóa đơn</td></tr>'}
   </table></div></div>`;
 };
 function viewInvoice(id) {
@@ -500,9 +537,44 @@ function viewInvoice(id) {
     <table class="t" style="margin-top:10px"><tr><td>Tổng tiền hàng</td><td class="right">${money(i.sub)}</td></tr>
     <tr><td>Giảm giá</td><td class="right">${money(i.disc)}</td></tr><tr><td><b>Khách cần trả</b></td><td class="right"><b>${money(i.total)}</b></td></tr>
     <tr><td>Đã trả (${METHODS[i.method]})</td><td class="right">${money(i.paid)}</td></tr><tr><td>Ghi nợ</td><td class="right">${money(i.debt)}</td></tr></table>
-    ${i.note ? `<p>Ghi chú: ${esc(i.note)}</p>` : ''}${i.status === 'cancel' ? '<p class="tag bad">Hóa đơn đã hủy</p>' : ''}`,
-    `${i.status === 'done' ? `<button class="btn bad" onclick="cancelInvoice('${i.id}')">Hủy hóa đơn</button>` : ''}<span class="sp"></span>
+    ${i.note ? `<p>Ghi chú: ${esc(i.note)}</p>` : ''}${i.status === 'cancel' ? '<p class="tag bad">Hóa đơn đã hủy</p>' : ''}
+    ${invReturns(i.code).map(r => `<p class="small"><span class="tag warn">Trả hàng ${r.code}</span> ${dtStr(r.date)} · ${r.items.map(l => esc(l.name) + ' ' + qty(l.qty) + ' ' + esc(l.unit)).join(', ')} · hoàn ${money(r.total)} đ (${r.method === 'debt' ? 'trừ công nợ' : METHODS[r.method]})</p>`).join('')}`,
+    `${i.status === 'done' && !invReturns(i.code).length ? `<button class="btn bad" onclick="cancelInvoice('${i.id}')">Hủy hóa đơn</button>` : ''}
+     ${i.status === 'done' && i.items.some(l => l.qty - (l.ret || 0) > 0) ? `<button class="btn" onclick="returnForm('${i.id}')">↩ Trả hàng</button>` : ''}<span class="sp"></span>
      <button class="btn" onclick="closeModal()">Đóng</button><button class="btn pri" onclick="printInvoice('${i.id}')">In lại</button>`, { wide: true });
+}
+const invReturns = code => (DB.returns || []).filter(r => r.inv === code);
+function returnForm(id) {
+  const i = DB.invoices.find(x => x.id === id); const c = partner(i.cust);
+  window._ret = { id, rate: i.sub ? i.total / i.sub : 1 };
+  modal('Trả hàng – ' + i.code, `<p class="small mut">Nhập số lượng khách trả lại. Tiền hoàn đã tính theo tỉ lệ giảm giá của hóa đơn.</p>
+    <div class="tw"><table class="t"><tr><th>Hàng</th><th class="right">Đã mua</th><th class="right">Trả lại</th><th class="right">Tiền hoàn</th></tr>
+    ${i.items.map((l, k) => { const max = +(l.qty - (l.ret || 0)).toFixed(3); return `<tr><td>${esc(l.name)}<div class="small mut">${money(l.price)}/${esc(l.unit)}</div></td><td class="right">${qty(max)} ${esc(l.unit)}</td>
+      <td class="right"><input class="in rq" data-k="${k}" data-max="${max}" style="width:90px;text-align:right" inputmode="decimal" value="0" ${max > 0 ? '' : 'disabled'} oninput="retCalc()"></td><td class="right" id="rv-${k}">0</td></tr>`; }).join('')}</table></div>
+    <div class="row" style="margin-top:12px"><span>Tổng tiền hoàn</span><span class="sp"></span><b id="r-tot" style="font-size:20px;color:var(--pri)">0</b></div>
+    <label class="f" style="margin-top:10px"><span>Hoàn tiền bằng</span><select id="r-m" class="in">${c && c.debt > 0 ? '<option value="debt">Trừ vào công nợ của khách</option>' : ''}${Object.entries(METHODS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label>
+    <label class="f"><span>Lý do</span><input id="r-n" class="in" placeholder="VD: hàng chết, khách đổi ý"></label>`,
+    `<button class="btn" onclick="viewInvoice('${id}')">Quay lại</button><button class="btn pri" onclick="saveReturn()">Xác nhận trả hàng</button>`, { wide: true });
+}
+function retCalc() {
+  const i = DB.invoices.find(x => x.id === window._ret.id); let tot = 0;
+  document.querySelectorAll('.rq').forEach(inp => { const k = +inp.dataset.k; const q = Math.min(+inp.dataset.max, Math.max(0, numQ(inp.value))); const v = Math.round(q * i.items[k].price * window._ret.rate); $('#rv-' + k).textContent = money(v); tot += v; });
+  $('#r-tot').textContent = money(tot); return tot;
+}
+function saveReturn() {
+  const i = DB.invoices.find(x => x.id === window._ret.id); const items = [];
+  for (const inp of document.querySelectorAll('.rq')) {
+    const k = +inp.dataset.k; const q = numQ(inp.value);
+    if (q > +inp.dataset.max + 1e-9) return alert('Số lượng trả vượt quá số đã mua: ' + i.items[k].name);
+    if (q > 0) items.push({ k, pid: i.items[k].pid, name: i.items[k].name, unit: i.items[k].unit, qty: q, price: i.items[k].price, cost: i.items[k].cost || 0 });
+  }
+  if (!items.length) return alert('Nhập số lượng trả lại');
+  const total = retCalc(); const method = $('#r-m').value;
+  const r = { id: uid(), code: nextCode('TH'), date: Date.now(), inv: i.code, cust: i.cust, items, total, method, note: $('#r-n').value };
+  items.forEach(l => { i.items[l.k].ret = +((i.items[l.k].ret || 0) + l.qty).toFixed(3); const p = prod(l.pid); if (p) p.stock = +(p.stock + l.qty).toFixed(3); });
+  if (method === 'debt') { const c = partner(i.cust); c.debt -= total; }
+  else if (total > 0) DB.cash.push({ id: uid(), code: nextCode('PC'), date: r.date, type: 'chi', amount: total, method, cat: 'Trả hàng', note: 'Hoàn tiền ' + r.code + ' (' + i.code + ')', ref: r.code, partner: i.cust });
+  DB.returns.push(r); save(); closeModal(); render(); toast('Đã trả hàng ' + r.code);
 }
 function cancelInvoice(id) {
   const i = DB.invoices.find(x => x.id === id);
@@ -522,6 +594,8 @@ VIEWS['hang-hoa'] = function () {
   const list = DB.products.filter(p => (!HH.cat || p.cat === HH.cat) && (!q || norm(p.name).includes(q) || norm(p.code).includes(q)));
   const val = DB.products.reduce((s, p) => s + Math.max(0, p.stock) * p.cost, 0);
   return `<div class="page"><div class="row" style="margin-bottom:14px"><h1 style="margin:0" class="sp">Hàng hóa</h1>
+    <button class="btn" onclick="stockHistory()">Lịch sử kho</button>
+    <label class="btn">Nhập từ Excel<input type="file" accept=".csv,text/csv" style="display:none" onchange="importProducts(this.files[0]);this.value=''"></label>
     <button class="btn" onclick="exportCSV('products')">Xuất Excel</button><button class="btn pri" onclick="editProduct()">+ Thêm hàng</button></div>
   <div class="stats"><div class="card stat"><div class="mut small">Số mặt hàng</div><div class="v">${DB.products.length}</div></div>
   <div class="card stat"><div class="mut small">Giá trị tồn kho (giá vốn)</div><div class="v">${money(val)}</div></div>
@@ -530,8 +604,8 @@ VIEWS['hang-hoa'] = function () {
     <select class="in" style="width:auto" onchange="HH.cat=this.value;render()"><option value="">Tất cả nhóm</option>${cats.map(c => `<option ${HH.cat === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></div>
   <div class="tw"><table class="t"><tr><th>Mã</th><th>Tên hàng</th><th class="hide-m">Nhóm</th><th class="right hide-m">Giá vốn</th><th class="right">Giá bán</th><th class="right">Tồn kho</th><th></th></tr>
   ${list.map(p => `<tr class="click" onclick="editProduct('${p.id}')"><td>${esc(p.code)}</td><td>${esc(p.name)}${p.active === false ? ' <span class="tag">Ngừng bán</span>' : ''}</td><td class="hide-m">${esc(p.cat)}</td>
-    <td class="right hide-m">${money(p.cost)}</td><td class="right">${money(p.price)}</td><td class="right" style="${p.stock <= 0 && p.cost > 0 ? 'color:var(--bad)' : ''}">${qty(p.stock)} ${esc(p.unit)}</td>
-    <td class="right"><button class="btn sm" onclick="event.stopPropagation();stockCheck('${p.id}')">Kiểm kho</button></td></tr>`).join('') || '<tr><td colspan="7" class="empty">Chưa có hàng hóa</td></tr>'}
+    <td class="right hide-m">${money(p.cost)}</td><td class="right">${money(p.price)}${p.price2 ? `<div class="small mut">Sỉ: ${money(p.price2)}</div>` : ''}</td><td class="right" style="${p.stock <= 0 && p.cost > 0 ? 'color:var(--bad)' : ''}">${qty(p.stock)} ${esc(p.unit)}</td>
+    <td class="right" style="white-space:nowrap"><button class="btn sm" onclick="event.stopPropagation();stockCheck('${p.id}')">Kiểm kho</button> <button class="btn sm" onclick="event.stopPropagation();writeOff('${p.id}')">Xuất hủy</button></td></tr>`).join('') || '<tr><td colspan="7" class="empty">Chưa có hàng hóa</td></tr>'}
   </table></div></div>`;
 };
 function editProduct(id, presetName) {
@@ -545,7 +619,8 @@ function editProduct(id, presetName) {
     <div class="grid2"><label class="f"><span>Nhóm hàng</span><input id="p-cat" class="in" list="dl-cat" value="${esc(p.cat)}"><datalist id="dl-cat">${cats.map(c => `<option value="${esc(c)}">`).join('')}</datalist></label>
     <label class="f"><span>Đơn vị tính</span><input id="p-unit" class="in" list="dl-unit" value="${esc(p.unit)}"><datalist id="dl-unit">${units.map(c => `<option value="${esc(c)}">`).join('')}</datalist></label>
     <label class="f"><span>Giá vốn</span><input id="p-cost" class="in" inputmode="numeric" value="${money(p.cost)}"></label>
-    <label class="f"><span>Giá bán *</span><input id="p-price" class="in" inputmode="numeric" value="${money(p.price)}"></label>
+    <label class="f"><span>Giá bán lẻ *</span><input id="p-price" class="in" inputmode="numeric" value="${money(p.price)}"></label>
+    <label class="f"><span>Giá bán sỉ (để 0 nếu không có)</span><input id="p-price2" class="in" inputmode="numeric" value="${money(p.price2 || 0)}"></label>
     ${id ? '' : `<label class="f"><span>Tồn kho ban đầu</span><input id="p-stock" class="in" inputmode="decimal" value="0"></label>`}</div>
     <label class="row"><input type="checkbox" id="p-active" ${p.active !== false ? 'checked' : ''}> Đang kinh doanh (hiện ở màn hình bán hàng)</label>`,
     `${id ? `<button class="btn bad" onclick="delProduct('${id}')">Xóa</button><span class="sp"></span>` : ''}<button class="btn" onclick="closeModal()">Hủy</button><button class="btn pri" onclick="saveProduct('${id || ''}')">Lưu</button>`);
@@ -554,7 +629,7 @@ function saveProduct(id) {
   const name = $('#p-name').value.trim(); if (!name) return alert('Nhập tên hàng');
   let code = $('#p-code').value.trim() || nextCode('SP');
   if (DB.products.some(x => x.code.toLowerCase() === code.toLowerCase() && x.id !== id)) return alert('Mã hàng đã tồn tại');
-  const data = { code, name, barcode: $('#p-bar').value.trim(), cat: $('#p-cat').value.trim(), unit: $('#p-unit').value.trim() || 'cái', cost: num($('#p-cost').value), price: num($('#p-price').value), active: $('#p-active').checked };
+  const data = { code, name, barcode: $('#p-bar').value.trim(), cat: $('#p-cat').value.trim(), unit: $('#p-unit').value.trim() || 'cái', cost: num($('#p-cost').value), price: num($('#p-price').value), price2: num($('#p-price2').value), active: $('#p-active').checked };
   if (id) Object.assign(prod(id), data);
   else DB.products.push({ id: uid(), ...data, stock: numQ($('#p-stock').value) });
   save(); closeModal(); render(); toast('Đã lưu');
@@ -572,9 +647,67 @@ function stockCheck(id) {
     <label class="f"><span>Lý do (hao hụt, chết, hỏng…)</span><input id="sc-n" class="in"></label>`,
     `<button class="btn" onclick="closeModal()">Hủy</button><button class="btn pri" onclick="saveCheck('${id}')">Cân bằng kho</button>`);
 }
+function writeOff(id) {
+  const p = prod(id);
+  modal('Xuất hủy: ' + esc(p.name), `<p>Tồn hiện tại: <b>${qty(p.stock)} ${esc(p.unit)}</b> · Giá vốn: ${money(p.cost)}/${esc(p.unit)}</p>
+    <label class="f"><span>Số lượng hủy (${esc(p.unit)})</span><input id="wo-q" class="in" inputmode="decimal" autofocus oninput="$('#wo-v').textContent=money(numQ(this.value)*${p.cost})"></label>
+    <label class="f"><span>Lý do</span><input id="wo-n" class="in" list="dl-wo" value="Hàng chết"><datalist id="dl-wo"><option value="Hàng chết"><option value="Hàng hỏng / ươn"><option value="Hao hụt khi sơ chế"><option value="Hao hụt nước / đá"></datalist></label>
+    <div>Giá trị hủy: <b id="wo-v" style="color:var(--bad)">0</b> đ</div>`,
+    `<button class="btn" onclick="closeModal()">Hủy</button><button class="btn pri" onclick="saveWriteOff('${id}')">Xuất hủy</button>`);
+}
+function saveWriteOff(id) {
+  const p = prod(id); const q = numQ($('#wo-q').value); if (q <= 0) return alert('Nhập số lượng hủy');
+  const after = +(p.stock - q).toFixed(3);
+  DB.checks.push({ id: uid(), code: nextCode('XH'), kind: 'huy', date: Date.now(), pid: id, name: p.name, before: p.stock, after, diff: -q, value: -q * p.cost, note: $('#wo-n').value });
+  p.stock = after; save(); closeModal(); render(); toast(`Đã xuất hủy ${qty(q)} ${p.unit}`);
+}
+function stockHistory() {
+  const list = DB.checks.slice().sort((a, b) => b.date - a.date);
+  modal('Lịch sử kiểm kho & xuất hủy', `<div class="tw" style="max-height:60vh"><table class="t"><tr><th>Mã</th><th>Thời gian</th><th>Hàng</th><th class="right">Chênh lệch</th><th class="right">Giá trị</th><th>Lý do</th></tr>
+    ${list.map(c => `<tr><td>${c.code}</td><td>${dtStr(c.date)}</td><td>${esc(c.name)}</td><td class="right">${c.diff > 0 ? '+' : ''}${qty(c.diff)}</td><td class="right" style="color:${c.value < 0 ? 'var(--bad)' : 'inherit'}">${money(c.value)}</td><td>${esc(c.note)}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">Chưa có</td></tr>'}</table></div>`,
+    `<button class="btn" onclick="closeModal()">Đóng</button>`, { wide: true });
+}
+function parseCSV(text) {
+  text = text.replace(/^\ufeff/, '');
+  const first = text.split('\n')[0]; const d = (first.match(/;/g) || []).length > (first.match(/,/g) || []).length ? ';' : ',';
+  const rows = []; let row = [], cell = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += c; }
+    else if (c === '"') q = true;
+    else if (c === d) { row.push(cell); cell = ''; }
+    else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(cell); rows.push(row); row = []; cell = ''; }
+    else cell += c;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  return rows.filter(r => r.some(x => x.trim()));
+}
+function importProducts(file) {
+  if (!file) return; const r = new FileReader();
+  r.onload = () => {
+    const rows = parseCSV(r.result); if (rows.length < 2) return alert('File trống hoặc không đúng định dạng');
+    const h = rows[0].map(x => norm(x.trim()));
+    const col = (...names) => h.findIndex(x => names.includes(x));
+    const C = { code: col('ma', 'ma hang'), name: col('ten', 'ten hang'), cat: col('nhom', 'nhom hang'), unit: col('dvt', 'don vi tinh'), cost: col('gia von'), price: col('gia ban', 'gia ban le'), price2: col('gia si', 'gia ban si'), stock: col('ton kho', 'ton'), barcode: col('ma vach') };
+    if (C.name < 0) return alert('Không tìm thấy cột “Tên”. Hãy dùng file mẫu (bấm Xuất Excel để lấy mẫu).');
+    let add = 0, upd = 0;
+    rows.slice(1).forEach(rw => {
+      const g = k => C[k] >= 0 ? (rw[C[k]] || '').trim() : '';
+      const name = g('name'); if (!name) return;
+      const code = g('code'); const ex = code && DB.products.find(p => p.code.toLowerCase() === code.toLowerCase());
+      const data = { name };
+      if (g('cat')) data.cat = g('cat'); if (g('unit')) data.unit = g('unit'); if (g('barcode')) data.barcode = g('barcode');
+      ['cost', 'price', 'price2'].forEach(k => { if (g(k)) data[k] = num(g(k)); });
+      if (ex) { Object.assign(ex, data); if (g('stock')) ex.stock = numQ(g('stock')); upd++; }
+      else { DB.products.push(Object.assign({ id: uid(), code: code || nextCode('SP'), cat: '', unit: 'kg', cost: 0, price: 0, price2: 0, barcode: '', active: true, stock: numQ(g('stock')) }, data)); add++; }
+    });
+    save(); render(); alert(`Đã nhập: ${add} hàng mới, cập nhật ${upd} hàng.`);
+  };
+  r.readAsText(file, 'utf-8');
+}
 function saveCheck(id) {
   const p = prod(id); const real = numQ($('#sc-q').value); const diff = +(real - p.stock).toFixed(3);
-  DB.checks.push({ id: uid(), code: nextCode('KK'), date: Date.now(), pid: id, name: p.name, before: p.stock, after: real, diff, value: diff * p.cost, note: $('#sc-n').value });
+  DB.checks.push({ id: uid(), code: nextCode('KK'), kind: 'kiem', date: Date.now(), pid: id, name: p.name, before: p.stock, after: real, diff, value: diff * p.cost, note: $('#sc-n').value });
   p.stock = real; save(); closeModal(); render(); toast(diff ? `Đã điều chỉnh ${diff > 0 ? '+' : ''}${qty(diff)} ${p.unit}` : 'Khớp tồn kho');
 }
 
@@ -584,14 +717,15 @@ let PO = null;
 function nhRange(k, f, t) { NH.range = k; if (f != null) NH.from = f; if (t != null) NH.to = t; render(); }
 VIEWS['nhap-hang'] = function () {
   const [a, b] = rangeOf(NH.range, NH.from, NH.to);
-  const list = DB.purchases.filter(i => i.date >= a && i.date < b).sort((x, y) => y.date - x.date);
+  const all = DB.purchases.filter(i => i.date >= a && i.date < b).sort((x, y) => y.date - x.date);
+  const list = all.filter(i => i.status !== 'cancel');
   return `<div class="page"><div class="row" style="margin-bottom:14px"><h1 style="margin:0" class="sp">Nhập hàng</h1><button class="btn pri" onclick="newPO()">+ Tạo phiếu nhập</button></div>
   ${rangeChips(NH, 'nhRange')}
   <div class="stats"><div class="card stat"><div class="mut small">Số phiếu</div><div class="v">${list.length}</div></div>
   <div class="card stat"><div class="mut small">Tổng tiền nhập</div><div class="v">${money(list.reduce((s, i) => s + i.total, 0))}</div></div>
   <div class="card stat"><div class="mut small">Còn nợ NCC</div><div class="v" style="color:var(--bad)">${money(list.reduce((s, i) => s + i.total - i.paid, 0))}</div></div></div>
   <div class="tw"><table class="t"><tr><th>Mã</th><th>Thời gian</th><th>Nhà cung cấp</th><th class="right">Tổng</th><th class="right">Đã trả</th></tr>
-  ${list.map(i => `<tr class="click" onclick="viewPO('${i.id}')"><td>${i.code}</td><td>${dtStr(i.date)}</td><td>${esc((partner(i.sup) || {}).name || '—')}</td><td class="right">${money(i.total)}</td><td class="right">${money(i.paid)}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">Chưa có phiếu nhập</td></tr>'}
+  ${all.map(i => `<tr class="click" onclick="viewPO('${i.id}')" style="${i.status === 'cancel' ? 'opacity:.5' : ''}"><td>${i.code}${i.status === 'cancel' ? ' <span class="tag bad">Đã hủy</span>' : ''}</td><td>${dtStr(i.date)}</td><td>${esc((partner(i.sup) || {}).name || '—')}</td><td class="right">${money(i.total)}</td><td class="right">${money(i.paid)}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">Chưa có phiếu nhập</td></tr>'}
   </table></div></div>`;
 };
 function newPO() { PO = { sup: '', items: [], paid: null, note: '' }; drawPO(); }
@@ -636,7 +770,17 @@ function viewPO(id) {
   modal('Phiếu nhập ' + i.code, `<div class="mut small" style="margin-bottom:10px">${dtStr(i.date)} · ${esc((partner(i.sup) || {}).name || '—')}</div>
   <div class="tw"><table class="t"><tr><th>Hàng</th><th class="right">SL</th><th class="right">Giá nhập</th><th class="right">Thành tiền</th></tr>
   ${i.items.map(l => { const p = prod(l.pid) || {}; return `<tr><td>${esc(p.name)}</td><td class="right">${qty(l.qty)} ${esc(p.unit)}</td><td class="right">${money(l.cost)}</td><td class="right">${money(l.qty * l.cost)}</td></tr>`; }).join('')}</table></div>
-  <p>Tổng: <b>${money(i.total)}</b> · Đã trả: <b>${money(i.paid)}</b>${i.note ? '<br>Ghi chú: ' + esc(i.note) : ''}</p>`, `<button class="btn" onclick="closeModal()">Đóng</button>`, { wide: true });
+  <p>Tổng: <b>${money(i.total)}</b> · Đã trả: <b>${money(i.paid)}</b>${i.note ? '<br>Ghi chú: ' + esc(i.note) : ''}</p>${i.status === 'cancel' ? '<p class="tag bad">Phiếu đã hủy</p>' : ''}`,
+  `${i.status !== 'cancel' ? `<button class="btn bad" onclick="cancelPO('${i.id}')">Hủy phiếu nhập</button><span class="sp"></span>` : ''}<button class="btn" onclick="closeModal()">Đóng</button>`, { wide: true });
+}
+function cancelPO(id) {
+  const i = DB.purchases.find(x => x.id === id);
+  if (!confirmBox(`Hủy phiếu nhập ${i.code}? Hàng sẽ bị trừ khỏi kho, công nợ và tiền đã trả của phiếu được hoàn lại.`)) return;
+  i.status = 'cancel';
+  i.items.forEach(l => { const p = prod(l.pid); if (p) p.stock = +(p.stock - l.qty).toFixed(3); });
+  if (i.total > i.paid) { const sp = partner(i.sup); if (sp) sp.debt -= i.total - i.paid; }
+  DB.cash = DB.cash.filter(x => x.ref !== i.code);
+  save(); closeModal(); render(); toast('Đã hủy ' + i.code);
 }
 
 /* ============ KHÁCH HÀNG / NHÀ CUNG CẤP ============ */
@@ -651,7 +795,7 @@ function partnerView(type) {
   <div class="card stat"><div class="mut small">${isKH ? 'Khách đang nợ mình' : 'Mình đang nợ NCC'}</div><div class="v" style="color:var(--bad)">${money(totalDebt)}</div></div></div>
   <input class="in" style="max-width:320px;margin-bottom:10px" placeholder="Tìm tên, SĐT" value="${esc(KH.q)}" onchange="KH.q=this.value;render()">
   <div class="tw"><table class="t"><tr><th>Mã</th><th>Tên</th><th>Điện thoại</th><th class="right">${isKH ? 'Tổng mua' : 'Tổng nhập'}</th><th class="right">Nợ hiện tại</th><th></th></tr>
-  ${list.map(p => { const tot = isKH ? DB.invoices.filter(i => i.cust === p.id && i.status === 'done').reduce((s, i) => s + i.total, 0) : DB.purchases.filter(i => i.sup === p.id).reduce((s, i) => s + i.total, 0);
+  ${list.map(p => { const tot = isKH ? DB.invoices.filter(i => i.cust === p.id && i.status === 'done').reduce((s, i) => s + i.total, 0) : DB.purchases.filter(i => i.sup === p.id && i.status !== 'cancel').reduce((s, i) => s + i.total, 0);
     return `<tr class="click" onclick="viewPartner('${p.id}')"><td>${esc(p.code)}</td><td>${esc(p.name)}</td><td>${esc(p.phone)}</td><td class="right">${money(tot)}</td>
     <td class="right" style="${p.debt > 0 ? 'color:var(--bad);font-weight:600' : ''}">${p.debt < 0 ? `<span class="tag ok">${isKH ? 'Khách trả dư' : 'NCC nợ mình'} ${money(-p.debt)}</span>` : money(p.debt)}</td>
     <td class="right">${p.debt > 0 ? `<button class="btn sm" onclick="event.stopPropagation();payDebt('${p.id}')">${isKH ? 'Thu nợ' : 'Trả nợ'}</button>` : ''}</td></tr>`; }).join('') || '<tr><td colspan="6" class="empty">Chưa có dữ liệu</td></tr>'}
@@ -666,6 +810,7 @@ function editPartner(type, id, from) {
     <div class="grid2"><label class="f"><span>Điện thoại</span><input id="k-phone" class="in" inputmode="tel" value="${esc(p.phone)}"></label>
     <label class="f"><span>Mã (để trống = tự tạo)</span><input id="k-code" class="in" value="${esc(p.code)}"></label></div>
     <label class="f"><span>Địa chỉ</span><input id="k-addr" class="in" value="${esc(p.address)}"></label>
+    ${type === 'kh' ? `<label class="f"><span>Bảng giá áp dụng</span><select id="k-group" class="in"><option value="le">Giá lẻ</option><option value="si" ${p.group === 'si' ? 'selected' : ''}>Giá sỉ (khách buôn, nhà hàng)</option></select></label>` : ''}
     ${id ? '' : `<label class="f"><span>Nợ cũ ban đầu (nếu có)</span><input id="k-debt" class="in" inputmode="numeric" value="0"></label>`}
     <label class="f"><span>Ghi chú</span><input id="k-note" class="in" value="${esc(p.note)}"></label>`,
     `${id ? `<button class="btn bad" onclick="delPartner('${id}')">Xóa</button><span class="sp"></span>` : ''}<button class="btn" onclick="${from === 'po' ? 'drawPO()' : 'closeModal()'}">Hủy</button>
@@ -673,7 +818,7 @@ function editPartner(type, id, from) {
 }
 function savePartner(type, id, from) {
   const name = $('#k-name').value.trim(); if (!name) return alert('Nhập tên');
-  const data = { name, phone: $('#k-phone').value.trim(), code: $('#k-code').value.trim() || (id ? partner(id).code : nextCode(type === 'kh' ? 'KH' : 'NCC')), address: $('#k-addr').value.trim(), note: $('#k-note').value.trim() };
+  const data = { name, phone: $('#k-phone').value.trim(), code: $('#k-code').value.trim() || (id ? partner(id).code : nextCode(type === 'kh' ? 'KH' : 'NCC')), address: $('#k-addr').value.trim(), note: $('#k-note').value.trim(), group: $('#k-group') ? $('#k-group').value : '' };
   let pid = id;
   if (id) Object.assign(partner(id), data);
   else { pid = uid(); DB.partners.push({ id: pid, type, ...data, debt: num($('#k-debt').value), created: Date.now() }); }
@@ -693,8 +838,9 @@ function delPartner(id) {
 function viewPartner(id) {
   const p = partner(id); const isKH = p.type === 'kh';
   const tx = isKH ? DB.invoices.filter(i => i.cust === id).map(i => ({ date: i.date, code: i.code, desc: i.status === 'cancel' ? 'Hóa đơn (đã hủy)' : 'Mua hàng', amt: i.total, debt: i.status === 'cancel' ? 0 : i.debt, id: i.id }))
-    : DB.purchases.filter(i => i.sup === id).map(i => ({ date: i.date, code: i.code, desc: 'Nhập hàng', amt: i.total, debt: i.total - i.paid }));
+    : DB.purchases.filter(i => i.sup === id).map(i => ({ date: i.date, code: i.code, desc: i.status === 'cancel' ? 'Nhập hàng (đã hủy)' : 'Nhập hàng', amt: i.total, debt: i.status === 'cancel' ? 0 : i.total - i.paid }));
   DB.cash.filter(c => c.partner === id && c.cat === (isKH ? 'Thu nợ' : 'Trả nợ NCC')).forEach(c => tx.push({ date: c.date, code: c.code, desc: isKH ? 'Thu nợ' : 'Trả nợ', amt: c.amount, debt: -c.amount }));
+  if (isKH) (DB.returns || []).filter(r => r.cust === id).forEach(r => tx.push({ date: r.date, code: r.code, desc: 'Trả hàng (' + r.inv + ')', amt: r.total, debt: r.method === 'debt' ? -r.total : 0 }));
   tx.sort((a, b) => b.date - a.date);
   modal(esc(p.name), `<div class="row small mut" style="margin-bottom:10px">${esc(p.code)} · ${esc(p.phone || '')} · ${esc(p.address || '')}</div>
     <div class="stats"><div class="card stat"><div class="mut small">Nợ hiện tại</div><div class="v" style="color:var(--bad)">${money(p.debt)}</div></div></div>
@@ -764,8 +910,10 @@ VIEWS['bao-cao'] = function () {
   const [a, b0] = rangeOf(BC.range, BC.from, BC.to);
   const b = Math.min(b0, Date.now() + 1);
   const inv = DB.invoices.filter(i => i.status === 'done' && i.date >= a && i.date < b);
-  const rev = inv.reduce((s, i) => s + i.total, 0);
-  const cogs = inv.reduce((s, i) => s + i.items.reduce((t, l) => t + l.qty * (l.cost || 0), 0), 0);
+  const rets = (DB.returns || []).filter(r => r.date >= a && r.date < b);
+  const retTotal = rets.reduce((s, r) => s + r.total, 0);
+  const rev = inv.reduce((s, i) => s + i.total, 0) - retTotal;
+  const cogs = inv.reduce((s, i) => s + i.items.reduce((t, l) => t + l.qty * (l.cost || 0), 0), 0) - rets.reduce((s, r) => s + r.items.reduce((t, l) => t + l.qty * l.cost, 0), 0);
   const gross = rev - cogs;
   const expense = DB.cash.filter(c => c.manual && c.type === 'chi' && c.date >= a && c.date < b).reduce((s, c) => s + c.amount, 0);
   const loss = DB.checks.filter(c => c.date >= a && c.date < b && c.diff < 0).reduce((s, c) => s - c.value, 0);
@@ -776,11 +924,12 @@ VIEWS['bao-cao'] = function () {
   const max = Math.max(1, ...series.map(s => s[1]));
   // top hàng
   const top = {}; inv.forEach(i => i.items.forEach(l => { const t = top[l.pid] || (top[l.pid] = { name: l.name, unit: l.unit, qty: 0, rev: 0, profit: 0 }); t.qty += l.qty; t.rev += l.qty * l.price; t.profit += l.qty * (l.price - (l.cost || 0)); }));
+  rets.forEach(r => r.items.forEach(l => { const t = top[l.pid]; if (t) { t.qty -= l.qty; t.rev -= l.qty * l.price; t.profit -= l.qty * (l.price - l.cost); } }));
   const topL = Object.values(top).sort((x, y) => y.rev - x.rev).slice(0, 15);
   const custDebt = customers().reduce((s, c) => s + Math.max(0, c.debt || 0), 0), supDebt = suppliers().reduce((s, c) => s + Math.max(0, c.debt || 0), 0);
-  return `<div class="page"><h1>Báo cáo</h1>${rangeChips(BC, 'bcRange')}
+  return `<div class="page"><div class="row" style="margin-bottom:14px"><h1 style="margin:0" class="sp">Báo cáo</h1><button class="btn pri" onclick="eodReport()">🧾 Báo cáo cuối ngày</button></div>${rangeChips(BC, 'bcRange')}
   <div class="stats">
-    <div class="card stat"><div class="mut small">Doanh thu</div><div class="v">${money(rev)}</div><div class="small mut">${inv.length} hóa đơn</div></div>
+    <div class="card stat"><div class="mut small">Doanh thu</div><div class="v">${money(rev)}</div><div class="small mut">${inv.length} hóa đơn${retTotal ? ' · trừ trả hàng ' + money(retTotal) : ''}</div></div>
     <div class="card stat"><div class="mut small">Giá vốn hàng bán</div><div class="v">${money(cogs)}</div></div>
     <div class="card stat"><div class="mut small">Lợi nhuận gộp</div><div class="v" style="color:var(--ok)">${money(gross)}</div><div class="small mut">${rev ? Math.round(gross / rev * 100) : 0}% doanh thu</div></div>
     <div class="card stat"><div class="mut small">Chi phí + hao hụt</div><div class="v" style="color:var(--bad)">${money(expense + loss)}</div><div class="small mut">Chi ${money(expense)} · Hao hụt ${money(loss)}</div></div>
@@ -795,6 +944,41 @@ VIEWS['bao-cao'] = function () {
   ${topL.map(t => `<tr><td>${esc(t.name)}</td><td class="right">${qty(t.qty)} ${esc(t.unit)}</td><td class="right">${money(t.rev)}</td><td class="right">${money(t.profit)}</td></tr>`).join('') || '<tr><td colspan="4" class="empty">Chưa có dữ liệu bán hàng</td></tr>'}</table></div>
   <p class="small mut">Lợi nhuận gộp = doanh thu − giá vốn lúc bán. Chi phí lấy từ các phiếu chi tự tạo trong Sổ quỹ (không tính tiền nhập hàng).</p></div>`;
 };
+
+function eodData(day) {
+  const a = +new Date(day + 'T00:00'), b = a + 864e5; const inr = x => x.date >= a && x.date < b;
+  const inv = DB.invoices.filter(i => i.status === 'done' && inr(i)); const cancel = DB.invoices.filter(i => i.status === 'cancel' && inr(i));
+  const rets = (DB.returns || []).filter(inr); const cash = DB.cash.filter(inr);
+  const byM = t => Object.fromEntries(Object.keys(METHODS).map(m => [m, cash.filter(c => c.type === t && c.method === m).reduce((s, c) => s + c.amount, 0)]));
+  const items = {}; inv.forEach(i => i.items.forEach(l => { const k = l.pid; const t = items[k] || (items[k] = { name: l.name, unit: l.unit, qty: 0, rev: 0 }); t.qty += l.qty; t.rev += l.qty * l.price; }));
+  rets.forEach(r => r.items.forEach(l => { const t = items[l.pid]; if (t) { t.qty -= l.qty; t.rev -= l.qty * l.price; } }));
+  return { a, inv, cancel, rets, cash, thu: byM('thu'), chi: byM('chi'),
+    sales: inv.reduce((s, i) => s + i.total, 0), disc: inv.reduce((s, i) => s + i.disc, 0), debt: inv.reduce((s, i) => s + i.debt, 0),
+    retTotal: rets.reduce((s, r) => s + r.total, 0), debtIn: cash.filter(c => c.cat === 'Thu nợ').reduce((s, c) => s + c.amount, 0),
+    items: Object.values(items).filter(t => t.qty > 0).sort((x, y) => y.rev - x.rev) };
+}
+function eodHTML(d, forPrint) {
+  const L = (k, v, b) => forPrint ? `<tr><td>${k}</td><td class="r">${b ? '<b>' + v + '</b>' : v}</td></tr>` : `<tr><td>${k}</td><td class="right">${b ? '<b>' + v + '</b>' : v}</td></tr>`;
+  const cls = forPrint ? '' : 'class="t"';
+  return `<table ${cls}>${L('Số hóa đơn', d.inv.length)}${d.cancel.length ? L('Hóa đơn đã hủy', d.cancel.length) : ''}
+    ${L('Doanh thu bán hàng', money(d.sales))}${d.disc ? L('Trong đó đã giảm giá', money(d.disc)) : ''}${d.retTotal ? L('Trả hàng', '−' + money(d.retTotal)) : ''}
+    ${L('Doanh thu thuần', money(d.sales - d.retTotal), 1)}${L('Bán ghi nợ', money(d.debt))}${d.debtIn ? L('Thu nợ cũ', money(d.debtIn)) : ''}</table>
+    <h3 style="margin:10px 0 4px;font-size:14px">Tiền thu / chi trong ngày</h3>
+    <table ${cls}>${Object.entries(METHODS).map(([m, n]) => (d.thu[m] || d.chi[m]) ? L(n, '+' + money(d.thu[m]) + ' / −' + money(d.chi[m])) : '').join('')}
+    ${L('Tiền mặt thực thu trong ngày', money(d.thu.cash - d.chi.cash), 1)}</table>
+    <h3 style="margin:10px 0 4px;font-size:14px">Hàng đã bán</h3>
+    <table ${cls}>${d.items.map(t => L(esc(t.name) + ' – ' + qty(t.qty) + ' ' + esc(t.unit), money(t.rev))).join('') || L('Chưa bán hàng', '')}</table>`;
+}
+function eodReport(day) {
+  day = day || isoDay(Date.now()); const d = eodData(day);
+  modal('Báo cáo cuối ngày', `<input type="date" class="in" style="width:auto;margin-bottom:12px" value="${day}" onchange="eodReport(this.value)">${eodHTML(d)}`,
+    `<button class="btn" onclick="closeModal()">Đóng</button><button class="btn pri" onclick="printEOD('${day}')">In báo cáo</button>`);
+}
+function printEOD(day) {
+  const d = eodData(day); const s = DB.settings; const w = s.paper == 58 ? '54mm' : s.paper == 'A5' ? '140mm' : '76mm';
+  $('#print').innerHTML = `<div class="rc" style="width:${w}"><div class="c"><h3>${esc(s.name)}</h3><b>BÁO CÁO CUỐI NGÀY</b><div>Ngày ${day.split('-').reverse().join('/')}</div><div>In lúc ${dtStr(Date.now())}</div></div><hr>${eodHTML(d, true)}</div>`;
+  setTimeout(() => window.print(), 100);
+}
 
 /* ============ CÀI ĐẶT ============ */
 VIEWS['cai-dat'] = function () {
@@ -833,7 +1017,7 @@ function restore(file) {
   r.onload = () => {
     try { const d = JSON.parse(r.result); if (!d.v || !Array.isArray(d.products)) throw 0;
       if (!confirmBox(`Khôi phục sẽ GHI ĐÈ dữ liệu hiện tại bằng file sao lưu (${d.products.length} hàng hóa, ${(d.invoices || []).length} hóa đơn). Tiếp tục?`)) return;
-      DB = Object.assign(emptyDB(), d); save(); render(); toast('Đã khôi phục dữ liệu');
+      DB = Object.assign(emptyDB(), d); save(); loadDrafts(); render(); toast('Đã khôi phục dữ liệu');
     } catch (e) { alert('File không hợp lệ'); }
   };
   r.readAsText(file);
@@ -841,14 +1025,14 @@ function restore(file) {
 function wipe(all) {
   if (!confirmBox(all ? 'XÓA SẠCH mọi dữ liệu? Không thể hoàn tác. Hãy sao lưu trước!' : 'Xóa mọi hóa đơn, phiếu nhập, sổ quỹ, công nợ? Hàng hóa và khách vẫn giữ.')) return;
   if (prompt('Gõ XOA để xác nhận') !== 'XOA') return;
-  if (all) { DB = emptyDB(); }
-  else { DB.invoices = []; DB.purchases = []; DB.cash = []; DB.checks = []; DB.partners.forEach(p => p.debt = 0); }
+  if (all) { DB = emptyDB(); loadDrafts(); }
+  else { DB.invoices = []; DB.purchases = []; DB.cash = []; DB.checks = []; DB.returns = []; DB.drafts = null; loadDrafts(); DB.partners.forEach(p => p.debt = 0); }
   save(); render(); toast('Đã xóa');
 }
 function exportCSV(kind) {
   const cell = v => { const s = String(v ?? ''); return /[",\n;]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
   let rows;
-  if (kind === 'products') rows = [['Mã', 'Tên', 'Nhóm', 'ĐVT', 'Giá vốn', 'Giá bán', 'Tồn kho', 'Mã vạch'], ...DB.products.map(p => [p.code, p.name, p.cat, p.unit, p.cost, p.price, p.stock, p.barcode])];
+  if (kind === 'products') rows = [['Mã', 'Tên', 'Nhóm', 'ĐVT', 'Giá vốn', 'Giá bán', 'Giá sỉ', 'Tồn kho', 'Mã vạch'], ...DB.products.map(p => [p.code, p.name, p.cat, p.unit, p.cost, p.price, p.price2 || 0, p.stock, p.barcode])];
   else if (kind === 'invoices') rows = [['Mã HĐ', 'Thời gian', 'Khách', 'Hàng', 'SL', 'ĐVT', 'Đơn giá', 'Thành tiền', 'Giảm giá HĐ', 'Tổng HĐ', 'Đã trả', 'Nợ', 'Trạng thái'],
     ...DB.invoices.flatMap(i => i.items.map((l, k) => [i.code, dtStr(i.date), (partner(i.cust) || {}).name || 'Khách lẻ', l.name, l.qty, l.unit, l.price, l.qty * l.price, k ? '' : i.disc, k ? '' : i.total, k ? '' : i.paid, k ? '' : i.debt, i.status === 'cancel' ? 'Đã hủy' : 'Hoàn thành']))];
   else rows = [['Mã', 'Tên', 'Điện thoại', 'Địa chỉ', 'Nợ hiện tại', 'Ghi chú'], ...DB.partners.filter(p => p.type === kind).map(p => [p.code, p.name, p.phone, p.address, p.debt || 0, p.note])];
@@ -859,9 +1043,11 @@ function exportCSV(kind) {
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') closeModal();
   if (e.key === 'F2' && route() === 'ban-hang') { e.preventDefault(); const q = $('#pos-q'); q && q.focus(); }
+  if (e.key === 'F3' && route() === 'ban-hang' && !$('#modal-root').innerHTML) { e.preventDefault(); newTab(); }
   if (e.key === 'F9' && route() === 'ban-hang' && !$('#modal-root').innerHTML) { e.preventDefault(); checkout(true); }
 });
-window.addEventListener('storage', e => { if (e.key === KEY) { DB = load(); render(); } });
+window.addEventListener('storage', e => { if (e.key === KEY) { DB = load(); loadDrafts(); render(); } });
+loadDrafts();
 render();
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => { });
 </script>
