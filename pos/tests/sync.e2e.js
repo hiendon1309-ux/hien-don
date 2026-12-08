@@ -133,11 +133,11 @@ const eq = (a, b, m) => ok(a === b || Math.abs(a - b) < 1e-6, `${m} (được ${
   await sync(A); await sync(B); await B.evaluate(() => render());
   ok(await B.isVisible('#lock >> text=Đăng nhập') && await B.isVisible('#w-acct'), 'Máy B hiện bảng đăng nhập');
   const shop = await B.evaluate(() => DB.settings.name);
-  await B.fill('#w-acct', shop); await B.fill('#w-q', '0000'); await B.click('#lock >> button:text-is("Đăng nhập")');
-  ok(await B.isVisible('#lock') && (await B.textContent('#w-err')).includes('Sai'), 'Sai PIN không vào được');
-  await B.fill('#w-acct', 'Cua hang khac'); await B.fill('#w-q', '5555'); await B.click('#lock >> button:text-is("Đăng nhập")');
+  await B.fill('#w-acct', shop); await B.fill('#w-pin', '0000'); await B.click('#lock >> button:text-is("Đăng nhập")');
+  ok(await B.isVisible('#lock') && (await B.textContent('#w-err')).includes('Mã PIN không đúng'), 'Sai PIN không vào được');
+  await B.fill('#w-acct', 'Cua hang khac'); await B.fill('#w-pin', '5555'); await B.click('#lock >> button:text-is("Đăng nhập")');
   ok(await B.isVisible('#lock'), 'Sai tài khoản (tên cửa hàng) không vào được');
-  await B.fill('#w-acct', shop.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').toUpperCase()); await B.fill('#w-q', '5555'); await B.press('#w-q', 'Enter');
+  await B.fill('#w-acct', shop.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').toUpperCase()); await B.fill('#w-pin', '5555'); await B.press('#w-pin', 'Enter');
   ok(!(await B.isVisible('#lock')) && await B.evaluate(() => curUser().name) === 'Bé Na', 'Tài khoản gõ không dấu + PIN nhân viên → vào đúng Bé Na');
   await go(A, 'cai-dat'); await A.click('text=+ Thêm'); await A.fill('#u-name', 'Trùng PIN'); await A.fill('#u-pin', '5555');
   await A.evaluate(() => { window.__al = ''; window.__alert0 = window.alert; window.alert = m => { window.__al = m; }; });

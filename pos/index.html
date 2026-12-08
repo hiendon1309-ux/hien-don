@@ -378,29 +378,32 @@ function lockScreen() {
   let el = $('#lock');
   if (!el) { el = document.createElement('div'); el.id = 'lock'; el.className = 'mask'; el.style.zIndex = 60; el.style.background = '#0d3b52'; document.body.appendChild(el); }
   const saved = STORE.getItem('akpos_acct') || '';
-  el.innerHTML = `<form class="modal" style="max-width:400px" onsubmit="event.preventDefault();unlock()" autocomplete="off">
+  el.innerHTML = `<form class="modal" novalidate style="max-width:400px" onsubmit="event.preventDefault();unlock()" autocomplete="off">
     <div class="mh"><h2>Đăng nhập</h2></div><div class="mb">
-    <label class="f"><span>Tài khoản (tên cửa hàng)</span><input id="w-acct" class="in" value="${esc(saved)}" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
-    <label class="f"><span>Mật khẩu (mã PIN)</span><input id="w-q" class="in" type="password" inputmode="numeric" autocomplete="off" style="font-size:24px;text-align:center;letter-spacing:8px"></label>
+    <label class="f"><span>Tài khoản (tên cửa hàng)</span><input id="w-acct" name="ak-shop-${Date.now()}" class="in" value="${esc(saved)}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+    <label class="f"><span>Mật khẩu (mã PIN)</span><input id="w-pin" name="ak-pin-${Date.now()}" class="in" type="text" inputmode="numeric" autocomplete="off" autocorrect="off" spellcheck="false" style="font-size:24px;text-align:center;letter-spacing:8px;-webkit-text-security:disc;text-security:disc"></label>
     <div class="keypad">${['1', '2', '3', '4', '5', '6', '7', '8', '9', 'C', '0', '⌫'].map(k => `<button type="button" onclick="pinKey('${k}')">${k}</button>`).join('')}</div>
     <label class="row small" style="margin-top:10px"><input type="checkbox" id="w-rem" ${saved || STORE.getItem('akpos_acct_off') !== '1' ? 'checked' : ''}> Ghi nhớ tài khoản trên máy này</label>
     <div id="w-err" class="small" style="color:var(--bad);min-height:18px;margin-top:6px"></div>
-    <button class="btn pri big" style="width:100%;margin-top:4px">Đăng nhập</button></div></form>`;
-  const i = saved ? $('#w-q') : $('#w-acct'); if (i) setTimeout(() => i.focus(), 50);
+    <button class="btn pri big" style="width:100%;margin-top:4px">Đăng nhập</button>
+    <details class="small mut" style="margin-top:10px"><summary style="cursor:pointer">Quên mã PIN?</summary>
+      <p style="margin:6px 0 0">Nhân viên quên PIN: nhờ chủ đăng nhập, vào <b>Cài đặt → Người dùng & mã PIN</b>, bấm <b>Sửa</b> để đặt PIN mới.<br>Chủ quên PIN: liên hệ người cài đặt phần mềm để được hỗ trợ.</p></details></div></form>`;
+  const i = saved ? $('#w-pin') : $('#w-acct'); if (i) setTimeout(() => i.focus(), 50);
 }
-function pinKey(k) { const i = $('#w-q'); i.value = k === '⌫' ? i.value.slice(0, -1) : k === 'C' ? '' : i.value + k; }
+function pinKey(k) { const i = $('#w-pin'); i.value = k === '⌫' ? i.value.slice(0, -1) : k === 'C' ? '' : i.value + k; }
 function unlock() {
-  const err = m => { $('#w-err').textContent = m; $('#w-q').value = ''; $('#w-q').focus(); };
+  const err = m => { $('#w-err').textContent = m; $('#w-pin').value = ''; $('#w-pin').focus(); };
   const wait = Math.ceil((LOGIN.until - Date.now()) / 1000);
   if (wait > 0) return err(`Nhập sai nhiều lần. Thử lại sau ${wait} giây.`);
-  const acct = $('#w-acct').value.trim(), pin = $('#w-q').value.trim();
+  const acct = $('#w-acct').value.trim(), pin = $('#w-pin').value.replace(/\D/g, '');
   if (!acct) { $('#w-err').textContent = 'Nhập tài khoản (tên cửa hàng)'; return $('#w-acct').focus(); }
   const okAcct = acctKey(acct) === acctKey(DB.settings.name);
   const hits = okAcct ? activeStaff().filter(x => x.pin === hashPin(pin)) : [];
   const u = hits.find(x => x.role === 'chu') || hits[0];
   if (!u) {
     if (++LOGIN.fails >= 5) { LOGIN.fails = 0; LOGIN.until = Date.now() + 30000; }
-    return err('Sai tài khoản hoặc mật khẩu');
+    if (!okAcct) { $('#w-err').textContent = 'Tài khoản không đúng. Tài khoản là tên cửa hàng (đã cài trong mục Cài đặt), gõ không dấu cũng được.'; $('#w-acct').select(); return; }
+    return err(pin ? 'Mã PIN không đúng. Hãy bấm lại mã PIN.' : 'Nhập mã PIN');
   }
   LOGIN.fails = 0;
   if ($('#w-rem').checked) { STORE.setItem('akpos_acct', acct); STORE.removeItem('akpos_acct_off'); } else { STORE.removeItem('akpos_acct'); STORE.setItem('akpos_acct_off', '1'); }
