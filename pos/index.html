@@ -77,7 +77,7 @@ table.t tr.click:hover td{background:#f5fafd}
 /* POS */
 .pos{display:flex;height:100%}
 .pos-l{flex:1;display:flex;flex-direction:column;min-width:0;padding:12px;gap:10px}
-.pos-r{width:400px;flex-shrink:0;background:#fff;border-left:1px solid var(--line);display:flex;flex-direction:column}
+.pos-r{width:330px;flex-shrink:0;background:#fff;border-left:1px solid var(--line);display:flex;flex-direction:column}
 .pgrid{flex:1;overflow:auto;display:block;background:#fff;border:1px solid var(--line);border-radius:var(--r);overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
 .pgrid.drag{cursor:grabbing}.pgrid.drag .pcard{cursor:grabbing}
 .gwrap{width:max-content;min-width:100%}
@@ -126,6 +126,18 @@ table.t tr.click:hover td{background:#f5fafd}
 .bars .b i{display:block;width:100%;max-width:38px;background:var(--pri);border-radius:4px 4px 0 0;min-height:1px}
 .bars .b span{font-size:10px;color:var(--mut);margin-top:3px;white-space:nowrap}
 #print{display:none}
+/* thu gọn menu trái */
+.navtog{display:flex;align-items:center;gap:10px;width:100%;padding:9px 16px;margin:0 0 6px;border:0;border-top:1px solid #ffffff1a;border-bottom:1px solid #ffffff1a;background:#ffffff0d;color:#9cc3d6;font-size:13px;cursor:pointer}
+.navtog:hover{background:#ffffff1f;color:#fff}
+@media (min-width:1001px){
+  body.navmini{--nav-w:64px}
+  body.navmini nav#nav .brand{font-size:0;padding:14px 0;text-align:center}
+  body.navmini nav#nav .brand::before{content:"AK";font-size:17px}
+  body.navmini nav#nav .brand small{display:none}
+  body.navmini nav#nav a,body.navmini .navtog{justify-content:center;padding:13px 0;font-size:0;gap:0}
+  body.navmini nav#nav a .ico,body.navmini .navtog .ico{font-size:20px}
+  body.navmini .sync{justify-content:center;padding:9px 0;font-size:0}
+}
 /* responsive */
 @media (max-width:1000px){
   :root{--nav-w:64px}
@@ -134,7 +146,8 @@ table.t tr.click:hover td{background:#f5fafd}
   nav#nav .brand small{display:none}
   nav#nav a{justify-content:center;padding:13px 0;font-size:0;gap:0}
   nav#nav a .ico{font-size:20px}
-  .pos-r{width:340px}
+  .pos-r{width:300px}
+  .navtog{display:none!important}
 }
 @media (max-width:720px){
   #app{flex-direction:column-reverse}
@@ -401,7 +414,10 @@ function render() {
   if (checkLock()) return;
   let r = route(); if (!canRoute(r)) { r = 'ban-hang'; history.replaceState(null, '', '#ban-hang'); }
   const u = curUser();
+  document.body.classList.toggle('navmini', STORE.getItem('akpos_navmini') === '1');
+  const mini = document.body.classList.contains('navmini');
   $('#nav').innerHTML = `<div class="brand">${esc(DB.settings.name)}<small>Quản lý bán hàng</small></div>` +
+    `<button class="navtog" onclick="toggleNav()" title="${mini ? 'Mở rộng menu' : 'Thu gọn menu'}"><span class="ico">${mini ? '»' : '«'}</span>${mini ? 'Mở rộng' : 'Thu gọn'}</button>` +
     NAV.filter(n => canRoute(n[0])).map(([k, i, l]) => `<a href="#${k}" class="${r === k ? 'on' : ''}"><span class="ico">${i}</span>${l}</a>`).join('') +
     `<div class="navfoot">${window.Sync ? Sync.badge() : ''}${u ? `<a href="javascript:logout()" title="Đổi người dùng"><span class="ico">👤</span>${esc(u.name)} · Khóa</a>` : ''}</div>`;
   const v = VIEWS[r] || VIEWS['ban-hang'];
@@ -410,6 +426,10 @@ function render() {
   document.title = (NAV.find(n => n[0] === r) || NAV[0])[2] + ' – ' + DB.settings.name;
 }
 window.addEventListener('hashchange', () => { closeModal(); render(); });
+function toggleNav() {
+  STORE.setItem('akpos_navmini', document.body.classList.contains('navmini') ? '0' : '1');
+  render();
+}
 const VIEWS = {};
 
 /* ============ BÁN HÀNG ============ */
