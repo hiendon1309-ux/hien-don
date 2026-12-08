@@ -364,27 +364,49 @@ const ROLES = { chu: 'Chủ cửa hàng (toàn quyền)', nv: 'Nhân viên bán 
 const NV_ROUTES = ['ban-hang', 'hoa-don', 'khach-hang', 'hang-hoa', 'nhap-hang'];
 const hashPin = pin => { let h = 0x811c9dc5; for (const c of 'akpos|' + pin) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; } return h.toString(16); };
 const activeStaff = () => (DB.staff || []).filter(u => u.active !== false);
-function curUser() { if (!activeStaff().length) return null; const id = STORE.getItem('akpos_user'); return activeStaff().find(u => u.id === id) || null; }
+function curUser() { if (!activeStaff().length) return null; const id = SESS.getItem('akpos_user'); return activeStaff().find(u => u.id === id) || null; }
 const isOwner = () => { const u = curUser(); return !activeStaff().length || (u && u.role === 'chu'); };
 const canRoute = r => isOwner() || NV_ROUTES.includes(r);
-function lockScreen(sel) {
-  const list = activeStaff(); let el = $('#lock');
+// Phiên đăng nhập chỉ sống trong tab đang mở: mở lại đường link là phải đăng nhập lại.
+const SESS = (() => {
+  try { const t = '__akpos_t'; sessionStorage.setItem(t, '1'); sessionStorage.removeItem(t); return sessionStorage; }
+  catch (e) { const m = {}; return { getItem: k => (k in m ? m[k] : null), setItem: (k, v) => { m[k] = String(v); }, removeItem: k => { delete m[k]; } }; }
+})();
+const acctKey = s => norm(s).replace(/[^a-z0-9]/g, '');
+const LOGIN = { fails: 0, until: 0 };
+function lockScreen() {
+  let el = $('#lock');
   if (!el) { el = document.createElement('div'); el.id = 'lock'; el.className = 'mask'; el.style.zIndex = 60; el.style.background = '#0d3b52'; document.body.appendChild(el); }
-  const u = list.find(x => x.id === sel);
-  el.innerHTML = `<div class="modal" style="max-width:420px"><div class="mh"><h2>${esc(DB.settings.name)}</h2></div><div class="mb">
-    ${!u ? `<p>Chọn người đang dùng máy:</p><div style="display:grid;gap:8px">${list.map(x => `<button class="btn big" onclick="lockScreen('${x.id}')">${esc(x.name)} <span class="small mut">· ${x.role === 'chu' ? 'Chủ' : 'Nhân viên'}</span></button>`).join('')}</div>`
-      : `<p>Xin chào <b>${esc(u.name)}</b>, nhập mã PIN:</p><input id="w-q" class="in" type="password" inputmode="numeric" autocomplete="off" style="font-size:26px;text-align:center;letter-spacing:8px" onkeydown="if(event.key==='Enter')unlock('${u.id}')">
-      <div class="keypad">${['1', '2', '3', '4', '5', '6', '7', '8', '9', '←', '0', '⌫'].map(k => `<button onclick="${k === '←' ? `lockScreen()` : `pinKey('${k}')`}">${k === '←' ? '↩' : k}</button>`).join('')}</div>
-      <button class="btn pri big" style="width:100%;margin-top:10px" onclick="unlock('${u.id}')">Vào</button>`}</div></div>`;
-  const i = $('#w-q'); if (i) setTimeout(() => i.focus(), 50);
+  const saved = STORE.getItem('akpos_acct') || '';
+  el.innerHTML = `<form class="modal" style="max-width:400px" onsubmit="event.preventDefault();unlock()" autocomplete="off">
+    <div class="mh"><h2>Đăng nhập</h2></div><div class="mb">
+    <label class="f"><span>Tài khoản (tên cửa hàng)</span><input id="w-acct" class="in" value="${esc(saved)}" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+    <label class="f"><span>Mật khẩu (mã PIN)</span><input id="w-q" class="in" type="password" inputmode="numeric" autocomplete="off" style="font-size:24px;text-align:center;letter-spacing:8px"></label>
+    <div class="keypad">${['1', '2', '3', '4', '5', '6', '7', '8', '9', 'C', '0', '⌫'].map(k => `<button type="button" onclick="pinKey('${k}')">${k}</button>`).join('')}</div>
+    <label class="row small" style="margin-top:10px"><input type="checkbox" id="w-rem" ${saved || STORE.getItem('akpos_acct_off') !== '1' ? 'checked' : ''}> Ghi nhớ tài khoản trên máy này</label>
+    <div id="w-err" class="small" style="color:var(--bad);min-height:18px;margin-top:6px"></div>
+    <button class="btn pri big" style="width:100%;margin-top:4px">Đăng nhập</button></div></form>`;
+  const i = saved ? $('#w-q') : $('#w-acct'); if (i) setTimeout(() => i.focus(), 50);
 }
-function pinKey(k) { const i = $('#w-q'); i.value = k === '⌫' ? i.value.slice(0, -1) : i.value + k; }
-function unlock(id) {
-  const u = activeStaff().find(x => x.id === id);
-  if (!u || u.pin !== hashPin($('#w-q').value)) { $('#w-q').value = ''; return toast('Sai mã PIN'); }
-  STORE.setItem('akpos_user', id); $('#lock').remove(); render();
+function pinKey(k) { const i = $('#w-q'); i.value = k === '⌫' ? i.value.slice(0, -1) : k === 'C' ? '' : i.value + k; }
+function unlock() {
+  const err = m => { $('#w-err').textContent = m; $('#w-q').value = ''; $('#w-q').focus(); };
+  const wait = Math.ceil((LOGIN.until - Date.now()) / 1000);
+  if (wait > 0) return err(`Nhập sai nhiều lần. Thử lại sau ${wait} giây.`);
+  const acct = $('#w-acct').value.trim(), pin = $('#w-q').value.trim();
+  if (!acct) { $('#w-err').textContent = 'Nhập tài khoản (tên cửa hàng)'; return $('#w-acct').focus(); }
+  const okAcct = acctKey(acct) === acctKey(DB.settings.name);
+  const hits = okAcct ? activeStaff().filter(x => x.pin === hashPin(pin)) : [];
+  const u = hits.find(x => x.role === 'chu') || hits[0];
+  if (!u) {
+    if (++LOGIN.fails >= 5) { LOGIN.fails = 0; LOGIN.until = Date.now() + 30000; }
+    return err('Sai tài khoản hoặc mật khẩu');
+  }
+  LOGIN.fails = 0;
+  if ($('#w-rem').checked) { STORE.setItem('akpos_acct', acct); STORE.removeItem('akpos_acct_off'); } else { STORE.removeItem('akpos_acct'); STORE.setItem('akpos_acct_off', '1'); }
+  SESS.setItem('akpos_user', u.id); $('#lock').remove(); render(); toast('Xin chào ' + u.name);
 }
-function logout() { STORE.removeItem('akpos_user'); closeModal(); lockScreen(); }
+function logout() { SESS.removeItem('akpos_user'); closeModal(); lockScreen(); }
 function checkLock() { if (activeStaff().length && !curUser()) { lockScreen(); return true; } const l = $('#lock'); if (l) l.remove(); return false; }
 function staffForm(id) {
   const u = id ? DB.staff.find(x => x.id === id) : { name: '', role: activeStaff().some(x => x.role === 'chu') ? 'nv' : 'chu', active: true };
@@ -394,16 +416,18 @@ function staffForm(id) {
     <label class="f"><span>Mã PIN (4–6 số)${id ? ' – để trống nếu không đổi' : ''}</span><input id="u-pin" class="in" type="password" inputmode="numeric" autocomplete="new-password"></label>
     <label class="f"><span>Vai trò</span><select id="u-role" class="in" ${firstOwner ? 'disabled' : ''}>${Object.entries(ROLES).map(([k, v]) => `<option value="${k}" ${u.role === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
     ${firstOwner ? '<p class="small mut">Người dùng đầu tiên phải là Chủ cửa hàng. Hãy nhớ kỹ mã PIN này.</p>' : ''}
-    <p class="small mut">Nhân viên bán hàng: chỉ bán hàng, xem hóa đơn, khách hàng, thu nợ. Không xem giá vốn/lợi nhuận, không sửa giá trong đơn, không hủy hóa đơn hay trả hàng, không vào nhập hàng, sổ quỹ, báo cáo, cài đặt.</p>`,
+    <p class="small mut">Đăng nhập: tài khoản là <b>tên cửa hàng</b> (${esc(DB.settings.name)}), mật khẩu là <b>mã PIN</b> của từng người. Mỗi người một mã PIN khác nhau.</p>
+    <p class="small mut">Nhân viên: bán hàng, xem hóa đơn, khách hàng, thu nợ, nhập hàng, báo hàng chết. Không xem lợi nhuận, không sửa giá trong đơn, không hủy hóa đơn/phiếu nhập hay trả hàng, không vào sổ quỹ, báo cáo, cài đặt.</p>`,
     `${id && !firstOwner ? `<button class="btn bad" onclick="delStaff('${id}')">Xóa</button><span class="sp"></span>` : ''}<button class="btn" onclick="closeModal()">Hủy</button><button class="btn pri" onclick="saveStaff('${id || ''}')">Lưu</button>`);
 }
 function saveStaff(id) {
   const name = $('#u-name').value.trim(), pin = $('#u-pin').value.trim(), role = $('#u-role').disabled ? 'chu' : $('#u-role').value;
   if (!name) return alert('Nhập tên');
   if ((!id || pin) && !/^\d{4,6}$/.test(pin)) return alert('Mã PIN gồm 4 đến 6 chữ số');
+  if (pin && activeStaff().some(x => x.id !== id && x.pin === hashPin(pin))) return alert('Mã PIN này đã có người dùng. Mỗi người cần một mã PIN riêng vì mã PIN là mật khẩu đăng nhập.');
   const first = !activeStaff().length;
   if (id) { const u = DB.staff.find(x => x.id === id); u.name = name; u.role = role; if (pin) u.pin = hashPin(pin); }
-  else { const u = { id: uid(), name, role, pin: hashPin(pin), active: true }; DB.staff.push(u); if (first) STORE.setItem('akpos_user', u.id); }
+  else { const u = { id: uid(), name, role, pin: hashPin(pin), active: true }; DB.staff.push(u); if (first) SESS.setItem('akpos_user', u.id); }
   save(); closeModal(); render(); toast(first ? 'Đã bật đăng nhập bằng PIN' : 'Đã lưu');
 }
 function delStaff(id) { if (!confirmBox('Xóa người dùng này?')) return; DB.staff.find(x => x.id === id).active = false; save(); closeModal(); render(); }
@@ -419,7 +443,7 @@ function render() {
   $('#nav').innerHTML = `<div class="brand">${esc(DB.settings.name)}<small>Quản lý bán hàng</small></div>` +
     `<button class="navtog" onclick="toggleNav()" title="${mini ? 'Mở rộng menu' : 'Thu gọn menu'}"><span class="ico">${mini ? '»' : '«'}</span>${mini ? 'Mở rộng' : 'Thu gọn'}</button>` +
     NAV.filter(n => canRoute(n[0])).map(([k, i, l]) => `<a href="#${k}" class="${r === k ? 'on' : ''}"><span class="ico">${i}</span>${l}</a>`).join('') +
-    `<div class="navfoot">${window.Sync ? Sync.badge() : ''}${u ? `<a href="javascript:logout()" title="Đổi người dùng"><span class="ico">👤</span>${esc(u.name)} · Khóa</a>` : ''}</div>`;
+    `<div class="navfoot">${window.Sync ? Sync.badge() : ''}${u ? `<a href="javascript:logout()" title="Đăng xuất / đổi người dùng"><span class="ico">👤</span>${esc(u.name)} · Đăng xuất</a>` : ''}</div>`;
   const v = VIEWS[r] || VIEWS['ban-hang'];
   $('#main').innerHTML = v();
   if (v.after) v.after();
@@ -1198,6 +1222,7 @@ VIEWS['cai-dat'] = function () {
     ${s.bankBin && s.bankAcc ? `<button class="btn" onclick="showQR(10000,'THU QR')">Thử hiện mã QR (10.000 đ)</button>` : ''}</div>
   <button class="btn pri big" onclick="saveSettings()">Lưu cài đặt</button>
   <div class="card" style="margin:20px 0 14px"><div class="row"><h2 class="sp" style="margin:0">Người dùng & mã PIN</h2><button class="btn pri" onclick="staffForm()">+ Thêm</button></div>
+    ${activeStaff().length ? `<p class="small" style="margin:8px 0 0">Đăng nhập: tài khoản <b>${esc(DB.settings.name)}</b> (gõ không dấu cũng được) · mật khẩu là mã PIN của từng người.</p>` : ''}
     ${activeStaff().length ? `<div class="tw" style="margin-top:10px"><table class="t"><tr><th>Tên</th><th>Vai trò</th><th></th></tr>${activeStaff().map(u => `<tr><td>${esc(u.name)}${curUser() && curUser().id === u.id ? ' <span class="tag ok">đang dùng</span>' : ''}</td><td>${ROLES[u.role]}</td><td class="right"><button class="btn sm" onclick="staffForm('${u.id}')">Sửa</button></td></tr>`).join('')}</table></div>`
       : '<p class="small mut">Chưa bật đăng nhập: ai mở máy cũng dùng được toàn bộ. Thêm người dùng đầu tiên (Chủ cửa hàng) để bật đăng nhập bằng mã PIN, rồi thêm nhân viên.</p>'}
     <p class="small mut">Mã PIN dùng để phân biệt người bán và giới hạn chức năng của nhân viên trên máy, không thay thế mật khẩu tài khoản.</p></div>
