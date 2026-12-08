@@ -650,10 +650,23 @@ function checkout(print) {
   toast('Đã thanh toán ' + inv.code);
   render();
   if (print) printInvoice(inv.id);
+  if (inv.method === 'bank' && inv.paid && DB.settings.bankBin && DB.settings.bankAcc) showQR(inv.paid, inv.code);
+}
+// Ảnh mã VietQR (cần Internet). tpl: compact2 = có logo ngân hàng, qr_only = chỉ mã (để in).
+function qrUrl(amount, info, tpl) {
+  const s = DB.settings;
+  return `https://img.vietqr.io/image/${encodeURIComponent(s.bankBin)}-${encodeURIComponent(s.bankAcc)}-${tpl || 'compact2'}.png?amount=${Math.round(amount)}&addInfo=${encodeURIComponent(info || s.name)}&accountName=${encodeURIComponent(s.bankName)}`;
+}
+// Số tiền in trên mã QR của hóa đơn (0 = không in mã).
+function invQRAmount(inv) {
+  const s = DB.settings, mode = s.qrMode || 'auto';
+  if (!s.bankBin || !s.bankAcc || mode === 'off' || inv.status === 'cancel') return 0;
+  if (mode === 'always') return inv.total;
+  if (inv.method === 'bank' && inv.paid) return inv.paid;
+  return inv.debt || 0;
 }
 function showQR(amount, info) {
-  const s = DB.settings;
-  const url = `https://img.vietqr.io/image/${encodeURIComponent(s.bankBin)}-${encodeURIComponent(s.bankAcc)}-compact2.png?amount=${Math.round(amount)}&addInfo=${encodeURIComponent(info || s.name)}&accountName=${encodeURIComponent(s.bankName)}`;
+  const url = qrUrl(amount, info);
   modal('Quét mã để chuyển khoản', `<div style="text-align:center"><img src="${url}" style="max-width:100%;width:320px" alt="QR"><div style="font-size:22px;font-weight:700;margin-top:8px">${money(amount)} đ</div><div class="mut small">Cần có mạng Internet để hiện mã QR</div></div>`,
     `<button class="btn pri" onclick="closeModal()">Đóng</button>`);
 }
@@ -663,6 +676,7 @@ function printInvoice(id) {
   const inv = DB.invoices.find(i => i.id === id); if (!inv) return;
   const s = DB.settings; const c = partner(inv.cust);
   const w = s.paper == 58 ? '54mm' : s.paper == 'A5' ? '140mm' : '76mm';
+  const qa = invQRAmount(inv);
   $('#print').innerHTML = `<div class="rc" style="width:${w}">
     <div class="c"><h3>${esc(s.name)}</h3>${s.address ? `<div>${esc(s.address)}</div>` : ''}${s.phone ? `<div>ĐT: ${esc(s.phone)}</div>` : ''}</div>
     <hr><div class="c"><b style="font-size:14px">HÓA ĐƠN BÁN HÀNG</b><div>Số: ${inv.code}</div><div>${dtStr(inv.date)}</div></div>
@@ -678,8 +692,14 @@ function printInvoice(id) {
       ${inv.debt ? `<tr><td>Còn nợ</td><td class="r">${money(inv.debt)}</td></tr>` : ''}
       ${c && c.debt ? `<tr><td>Tổng nợ hiện tại</td><td class="r">${money(c.debt)}</td></tr>` : ''}</table>
     ${inv.note ? `<hr><div>Ghi chú: ${esc(inv.note)}</div>` : ''}
+    ${qa ? `<hr><div class="c"><b>QUÉT MÃ ĐỂ CHUYỂN KHOẢN</b><br><img id="rc-qr" src="${qrUrl(qa, inv.code, 'qr_only')}" style="width:42mm;max-width:90%;margin:4px auto;display:block" alt="">
+      <div>Số tiền: <b>${money(qa)} đ</b></div><div>${esc(s.bankName || '')}</div><div>STK: ${esc(s.bankAcc)} – ${esc(s.bankBin)}</div><div>Nội dung: ${inv.code}</div></div>` : ''}
     <hr><div class="c">${esc(s.footer)}</div></div>`;
-  setTimeout(() => window.print(), 100);
+  // Chờ ảnh QR tải xong (tối đa 5 giây) rồi mới in; mất mạng thì in không có mã.
+  const img = $('#rc-qr');
+  if (!img || img.complete) return setTimeout(() => window.print(), 100);
+  let done = false; const go = () => { if (done) return; done = true; if (!img.naturalWidth) img.remove(); setTimeout(() => window.print(), 100); };
+  img.onload = go; img.onerror = go; setTimeout(go, 5000);
 }
 
 /* ============ HÓA ĐƠN ============ */
@@ -1168,7 +1188,9 @@ VIEWS['cai-dat'] = function () {
     ${f('openingCash', 'Tiền mặt đầu kỳ (khi bắt đầu dùng phần mềm)', 'inputmode="numeric"')}</div>
   <div class="card" style="margin-bottom:14px"><h2>Tài khoản nhận chuyển khoản (mã QR)</h2>
     <p class="small mut">Điền để hiện mã VietQR khi khách chọn Chuyển khoản. Mã ngân hàng ví dụ: VCB, TCB, MB, ACB, BIDV, VPB, ICB (VietinBank)…</p>
-    <div class="grid2">${f('bankBin', 'Mã ngân hàng')}${f('bankAcc', 'Số tài khoản')}</div>${f('bankName', 'Tên chủ tài khoản')}</div>
+    <div class="grid2">${f('bankBin', 'Mã ngân hàng')}${f('bankAcc', 'Số tài khoản')}</div>${f('bankName', 'Tên chủ tài khoản')}
+    <label class="f"><span>In mã QR trên hóa đơn</span><select class="in" id="s-qrMode">${[['auto', 'Khi khách chọn Chuyển khoản hoặc còn nợ'], ['always', 'Luôn in trên mọi hóa đơn'], ['off', 'Không in']].map(([v, l]) => `<option value="${v}" ${(s.qrMode || 'auto') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+    ${s.bankBin && s.bankAcc ? `<button class="btn" onclick="showQR(10000,'THU QR')">Thử hiện mã QR (10.000 đ)</button>` : ''}</div>
   <button class="btn pri big" onclick="saveSettings()">Lưu cài đặt</button>
   <div class="card" style="margin:20px 0 14px"><div class="row"><h2 class="sp" style="margin:0">Người dùng & mã PIN</h2><button class="btn pri" onclick="staffForm()">+ Thêm</button></div>
     ${activeStaff().length ? `<div class="tw" style="margin-top:10px"><table class="t"><tr><th>Tên</th><th>Vai trò</th><th></th></tr>${activeStaff().map(u => `<tr><td>${esc(u.name)}${curUser() && curUser().id === u.id ? ' <span class="tag ok">đang dùng</span>' : ''}</td><td>${ROLES[u.role]}</td><td class="right"><button class="btn sm" onclick="staffForm('${u.id}')">Sửa</button></td></tr>`).join('')}</table></div>`
@@ -1187,7 +1209,7 @@ VIEWS['cai-dat'] = function () {
 };
 function saveSettings() {
   ['name', 'address', 'phone', 'footer', 'bankBin', 'bankAcc', 'bankName'].forEach(k => DB.settings[k] = $('#s-' + k).value.trim());
-  DB.settings.paper = $('#s-paper').value; DB.settings.openingCash = num($('#s-openingCash').value);
+  DB.settings.paper = $('#s-paper').value; DB.settings.qrMode = $('#s-qrMode').value; DB.settings.openingCash = num($('#s-openingCash').value);
   save(); render(); toast('Đã lưu cài đặt');
 }
 function download(name, text, type) {
