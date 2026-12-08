@@ -44,14 +44,14 @@ const srv = http.createServer((q, r) => {
   });
 });
 const FIXTURE = (() => { const P = (code, name, cat, unit, cost, price, stock) => ({ id: 'fx-' + code, code, name, cat, unit, cost, price, price2: 0, stock0: stock, stock, barcode: '', active: true });
-  return { v: 1, ledger: 1, catalogVer: 99, firstRun: true, settings: {}, seq: {}, partners: [], invoices: [], purchases: [], cash: [], checks: [], returns: [], staff: [], products: [
+  return { v: 1, ledger: 1, catalogVer: 99, firstRun: true, settings: {}, seq: {}, partners: [], invoices: [], purchases: [], cash: [], checks: [], returns: [], staff: [{ id: 'chu', name: 'Chủ cửa hàng', role: 'chu', pin: '61c2ef97', active: true }], products: [
   P('TOM01', 'Tôm hùm bông', 'Tôm', 'kg', 1500000, 1850000, 8), P('TOM02', 'Tôm sú sống', 'Tôm', 'kg', 380000, 480000, 15), P('TOM03', 'Tôm càng xanh', 'Tôm', 'kg', 320000, 420000, 12),
   P('CUA01', 'Cua thịt Cà Mau', 'Cua – Ghẹ', 'kg', 450000, 580000, 10), P('CUA02', 'Ghẹ xanh', 'Cua – Ghẹ', 'kg', 400000, 520000, 9), P('CUA03', 'Cua hoàng đế', 'Cua – Ghẹ', 'kg', 2200000, 2700000, 4),
   P('OC01', 'Ốc hương', 'Ốc – Ngao – Sò', 'kg', 300000, 390000, 14), P('OC02', 'Ngao trắng', 'Ốc – Ngao – Sò', 'kg', 35000, 55000, 40), P('OC03', 'Sò điệp', 'Ốc – Ngao – Sò', 'kg', 90000, 130000, 20),
   P('OC04', 'Hàu sữa', 'Ốc – Ngao – Sò', 'con', 6000, 10000, 200), P('MUC01', 'Mực ống tươi', 'Mực – Cá', 'kg', 250000, 330000, 18), P('CA01', 'Cá song sống', 'Mực – Cá', 'kg', 330000, 420000, 10),
   P('DL01', 'Tôm nõn đông lạnh', 'Đông lạnh', 'gói', 120000, 160000, 30), P('DL02', 'Chả mực Hạ Long', 'Đông lạnh', 'kg', 320000, 400000, 15), P('DV01', 'Hấp / sơ chế', 'Dịch vụ', 'lần', 0, 0, 0)] }; })();
 // Bộ test dùng danh sách hàng cố định để không phụ thuộc bảng giá thật của cửa hàng.
-const seed = ctx => ctx.addInitScript(fx => { if (!localStorage.getItem('akpos_v1')) localStorage.setItem('akpos_v1', JSON.stringify(fx)); }, FIXTURE);
+const seed = ctx => ctx.addInitScript(fx => { if (!localStorage.getItem('akpos_v1')) localStorage.setItem('akpos_v1', JSON.stringify(fx)); if (!sessionStorage.getItem('akpos_seeded')) { sessionStorage.setItem('akpos_seeded', '1'); sessionStorage.setItem('akpos_user', 'chu'); } }, FIXTURE);
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log('  ✓ ' + m); } else { fail++; console.log('  ✗ ' + m); } };
 const eq = (a, b, m) => ok(a === b || Math.abs(a - b) < 1e-6, `${m} (được ${a}, cần ${b})`);
@@ -137,7 +137,7 @@ const eq = (a, b, m) => ok(a === b || Math.abs(a - b) < 1e-6, `${m} (được ${
   await A.evaluate(() => { window.alert = window.__alert0; });
   await A.fill('#s-pin-nv', '555555'); await A.click('text=Lưu tài khoản đăng nhập'); await A.waitForTimeout(100);
   ok(await A.evaluate(() => curUser() && curUser().role === 'chu' && activeStaff().length === 2), 'Lưu 1 tên đăng nhập + 2 PIN, máy A vẫn đang là chủ');
-  await sync(A); await sync(B); await B.evaluate(() => render());
+  await sync(A); await sync(B); await B.evaluate(() => { SESS.removeItem('akpos_user'); render(); });
   ok(await B.isVisible('#lock >> text=Đăng nhập') && await B.isVisible('#w-acct'), 'Máy B hiện bảng đăng nhập');
   await B.fill('#w-acct', 'anh khoa tay mo'); await B.fill('#w-pin', '999999'); await B.click('#lock >> button:text-is("Đăng nhập")');
   ok(await B.isVisible('#lock') && (await B.textContent('#w-err')).includes('Mã PIN không đúng'), 'Sai PIN không vào được');

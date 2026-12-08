@@ -386,6 +386,9 @@ function lockScreen() {
   let el = $('#lock');
   if (!el) { el = document.createElement('div'); el.id = 'lock'; el.className = 'mask'; el.style.zIndex = 60; el.style.background = '#0d3b52'; document.body.appendChild(el); }
   const saved = STORE.getItem('akpos_acct') || '';
+  $('#main').innerHTML = ''; $('#nav').innerHTML = '';
+  if (el.dataset.mode === 'login') return;
+  el.dataset.mode = 'login'; el.style.alignItems = '';
   el.innerHTML = `<form class="modal" novalidate style="max-width:400px" onsubmit="event.preventDefault();unlock()" autocomplete="off">
     <div class="mh"><h2>Đăng nhập</h2></div><div class="mb">
     <label class="f"><span>Tên đăng nhập</span><input id="w-acct" name="ak-shop-${Date.now()}" class="in" value="${esc(saved)}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
@@ -417,7 +420,43 @@ function unlock() {
   SESS.setItem('akpos_user', u.id); $('#lock').remove(); render(); toast('Xin chào ' + u.name);
 }
 function logout() { SESS.removeItem('akpos_user'); closeModal(); lockScreen(); }
-function checkLock() { if (activeStaff().length && !curUser()) { lockScreen(); return true; } const l = $('#lock'); if (l) l.remove(); return false; }
+function checkLock() {
+  if (!ownerAcct()) { setupScreen(); return true; }
+  if (!curUser()) { lockScreen(); return true; }
+  const l = $('#lock'); if (l) l.remove(); return false;
+}
+// Máy chưa có tài khoản đăng nhập (máy mới, hoặc app mở từ màn hình chính iPhone/iPad có kho dữ liệu riêng):
+// bắt buộc cài đặt trước, không cho vào thẳng.
+function setupScreen() {
+  let el = $('#lock');
+  if (!el) { el = document.createElement('div'); el.id = 'lock'; el.className = 'mask'; el.style.zIndex = 60; el.style.background = '#0d3b52'; el.style.alignItems = 'flex-start'; el.style.overflow = 'auto'; document.body.appendChild(el); }
+  $('#main').innerHTML = ''; $('#nav').innerHTML = '';
+  if (el.dataset.mode === 'setup') return; el.dataset.mode = 'setup';
+  const pinIn = id => `<input id="${id}" class="in" inputmode="numeric" maxlength="6" autocomplete="off" style="-webkit-text-security:disc;font-size:20px;letter-spacing:6px;text-align:center">`;
+  el.innerHTML = `<div class="modal" style="max-width:480px;margin:20px auto"><div class="mh"><h2>Máy này chưa có tài khoản đăng nhập</h2></div><div class="mb">
+    <p class="small mut">Máy mới, hoặc app mở từ biểu tượng trên màn hình chính (iPhone/iPad lưu dữ liệu riêng với Safari), sẽ chưa có dữ liệu cửa hàng. Chọn một cách:</p>
+    <details open style="margin-bottom:10px"><summary><b>1. Cửa hàng đã dùng ở máy khác: kết nối Đồng bộ</b> (khuyên dùng)</summary>
+      <div style="margin-top:8px">${window.Sync ? Sync.settingsCard() : ''}</div></details>
+    <details style="margin-bottom:10px"><summary><b>2. Khôi phục từ file sao lưu</b></summary>
+      <label class="btn" style="margin-top:8px">⬆ Chọn file sao lưu<input type="file" accept=".json,application/json" style="display:none" onchange="restore(this.files[0])"></label></details>
+    <details><summary><b>3. Cửa hàng mới: tạo tài khoản đăng nhập</b></summary>
+      <div style="margin-top:8px"><label class="f"><span>Tên đăng nhập của cửa hàng</span><input id="su-login" class="in" value="${esc(DB.settings.name)}" autocomplete="off"></label>
+      <div class="grid2"><label class="f"><span>Mã PIN chủ (6 số)</span>${pinIn('su-pin-chu')}</label><label class="f"><span>Mã PIN nhân viên (6 số, có thể để sau)</span>${pinIn('su-pin-nv')}</label></div>
+      <button class="btn pri big" style="width:100%" onclick="setupSave()">Tạo và vào phần mềm</button></div></details>
+  </div></div>`;
+}
+function setupSave() {
+  const login = $('#su-login').value.trim(), po = $('#su-pin-chu').value.replace(/\s/g, ''), pn = $('#su-pin-nv').value.replace(/\s/g, '');
+  if (!login) return alert('Nhập tên đăng nhập');
+  if (!/^\d{6}$/.test(po)) return alert('Mã PIN chủ phải gồm đúng 6 chữ số');
+  if (pn && !/^\d{6}$/.test(pn)) return alert('Mã PIN nhân viên phải gồm đúng 6 chữ số');
+  if (pn && pn === po) return alert('Mã PIN chủ và mã PIN nhân viên phải khác nhau');
+  DB.settings.login = login;
+  DB.staff = (DB.staff || []).filter(x => x.id !== 'chu' && x.id !== 'nv');
+  DB.staff.push({ id: 'chu', name: 'Chủ cửa hàng', role: 'chu', pin: hashPin(po), active: true });
+  if (pn) DB.staff.push({ id: 'nv', name: 'Nhân viên', role: 'nv', pin: hashPin(pn), active: true });
+  SESS.setItem('akpos_user', 'chu'); save(); $('#lock').remove(); render(); toast('Đã tạo tài khoản đăng nhập');
+}
 function saveLogin() {
   const login = $('#s-login').value.trim(), po = $('#s-pin-chu').value.replace(/\s/g, ''), pn = $('#s-pin-nv').value.replace(/\s/g, '');
   const own = ownerAcct(), st = staffAcct();
