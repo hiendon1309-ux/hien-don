@@ -78,12 +78,18 @@ table.t tr.click:hover td{background:#f5fafd}
 .pos{display:flex;height:100%}
 .pos-l{flex:1;display:flex;flex-direction:column;min-width:0;padding:12px;gap:10px}
 .pos-r{width:400px;flex-shrink:0;background:#fff;border-left:1px solid var(--line);display:flex;flex-direction:column}
-.pgrid{flex:1;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;align-content:start}
-.pcard{background:#fff;border:1px solid var(--line);border-radius:var(--r);padding:10px;text-align:left;display:flex;flex-direction:column;gap:4px;min-height:92px}
+.pgrid{flex:1;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;align-content:start;grid-auto-rows:max-content}
+.pcard{cursor:pointer;user-select:none;background:#fff;border:1px solid var(--line);border-radius:var(--r);padding:9px 10px;text-align:left;display:block;height:auto;min-height:80px}
+.pcard>*{display:block}
+.pcard .st{margin:2px 0 4px}
+.ghead{grid-column:1/-1;margin:10px 0 0;padding:6px 2px;font-size:15px;color:var(--pri-d);border-bottom:2px solid var(--pri);position:sticky;top:0;background:var(--bg);z-index:1}
+.ghead:first-child{margin-top:0}
+.ghead span{font-weight:400;font-size:13px;color:var(--mut)}
 .pcard:hover{border-color:var(--pri);box-shadow:0 2px 8px #0b6e9920}
 .pcard:active{transform:scale(.98)}
 .pcard b{font-size:14px;line-height:1.3}
-.pcard .pr{color:var(--pri);font-weight:700;margin-top:auto}
+.pcard .pr{color:var(--pri);font-weight:700}
+.pcard .pr span{display:inline}
 .pcard .st{font-size:12px;color:var(--mut)}
 .pcard .st.low{color:var(--bad)}
 .cart{flex:1;overflow:auto}
@@ -441,8 +447,7 @@ VIEWS['ban-hang'] = function () {
         <input id="pos-q" class="in" style="flex:1" placeholder="🔍 Tìm tên, mã hàng hoặc quét mã vạch (Enter)" value="${esc(POS.q)}" oninput="POS.q=this.value;drawGrid()" onkeydown="posSearchKey(event)" autocomplete="off">
         ${isOwner() ? '<button class="btn hide-m" onclick="editProduct()">+ Hàng mới</button>' : ''}
       </div>
-      <div class="chips"><button class="chip ${!POS.cat ? 'on' : ''}" onclick="POS.cat='';render()">Tất cả</button>
-        ${cats.map(c => `<button class="chip ${POS.cat === c ? 'on' : ''}" onclick='POS.cat=${esc(JSON.stringify(c))};render()'>${esc(c)}</button>`).join('')}</div>
+      <div class="chips" id="pos-jump">${posGroups(posList()).map((g, i) => `<button class="chip" onclick="jumpGroup(${i})">${esc(g[0])}</button>`).join('')}</div>
       <div class="pgrid" id="pgrid"></div>
     </div>
     <div class="pos-r ${POS.open ? 'open' : ''}" id="pos-r"></div>
@@ -463,14 +468,27 @@ VIEWS['ban-hang'].after = function () {
 };
 function posList() {
   const q = norm(POS.q.trim());
-  return DB.products.filter(p => p.active !== false && (!POS.cat || p.cat === POS.cat) &&
+  return DB.products.filter(p => p.active !== false &&
     (!q || norm(p.name).includes(q) || norm(p.code).includes(q) || (p.barcode && p.barcode === POS.q.trim())));
 }
+// Nhóm hàng theo thứ tự trong danh sách hàng hóa (Tôm bơi, Ghẹ – Cua…); hàng chưa có nhóm xếp cuối.
+function posGroups(list) {
+  const m = new Map();
+  list.forEach(p => { const c = p.cat || 'Khác'; if (!m.has(c)) m.set(c, []); m.get(c).push(p); });
+  const g = [...m.entries()]; const k = g.findIndex(x => x[0] === 'Khác'); if (k >= 0 && !list.some(p => p.cat === 'Khác')) g.push(g.splice(k, 1)[0]);
+  return g;
+}
+function jumpGroup(i) {
+  const el = document.getElementById('grp-' + i), box = $('#pgrid');
+  if (el && box) box.scrollTo({ top: el.offsetTop - box.offsetTop - 2, behavior: 'smooth' });
+}
 function drawGrid() {
-  const list = posList();
-  $('#pgrid').innerHTML = list.length ? list.map(p => `<button class="pcard" onclick="addToCart('${p.id}')">
-    <b>${esc(p.name)}</b><span class="st ${p.stock <= 0 && p.cost > 0 ? 'low' : ''}">${esc(p.code)} · Tồn: ${qty(p.stock)} ${esc(p.unit)}</span>
-    <span class="pr">${money(p.price)}<span class="mut small" style="font-weight:400">/${esc(p.unit)}</span></span></button>`).join('')
+  const list = posList(); const groups = posGroups(list);
+  const card = p => `<div class="pcard" role="button" tabindex="0" onclick="addToCart('${p.id}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click()}">
+    <b>${esc(p.name)}</b><span class="st ${p.stock <= 0 && p.cost > 0 ? 'low' : ''}">Tồn: ${qty(p.stock)} ${esc(p.unit)}</span>
+    <span class="pr">${money(p.price)}<span class="mut small" style="font-weight:400">/${esc(p.unit)}</span></span></div>`;
+  const jump = $('#pos-jump'); if (jump) jump.innerHTML = groups.map((g, i) => `<button class="chip" onclick="jumpGroup(${i})">${esc(g[0])}</button>`).join('');
+  $('#pgrid').innerHTML = list.length ? groups.map(([c, items], i) => `<h3 class="ghead" id="grp-${i}">${esc(c)} <span>${items.length}</span></h3>${items.map(card).join('')}`).join('')
     : `<div class="empty" style="grid-column:1/-1">Không tìm thấy hàng hóa.<br><br>${isOwner() ? '' : '<!--'}<button class="btn pri" onclick="editProduct(null,${esc(JSON.stringify(POS.q))})">+ Thêm hàng “${esc(POS.q)}”</button>${isOwner() ? '' : '-->'}</div>`;
 }
 function posSearchKey(e) {
