@@ -373,6 +373,11 @@ const SESS = (() => {
   catch (e) { const m = {}; return { getItem: k => (k in m ? m[k] : null), setItem: (k, v) => { m[k] = String(v); }, removeItem: k => { delete m[k]; } }; }
 })();
 const acctKey = s => norm(s).replace(/[^a-z0-9]/g, '');
+// Tên đăng nhập: chủ = tên cửa hàng (hoặc tên của chủ); nhân viên = tên nhân viên.
+function loginMatches(acct) {
+  const k = acctKey(acct); if (!k) return [];
+  return activeStaff().filter(u => acctKey(u.name) === k || (u.role === 'chu' && k === acctKey(DB.settings.name)));
+}
 const LOGIN = { fails: 0, until: 0 };
 function lockScreen() {
   let el = $('#lock');
@@ -380,10 +385,10 @@ function lockScreen() {
   const saved = STORE.getItem('akpos_acct') || '';
   el.innerHTML = `<form class="modal" novalidate style="max-width:400px" onsubmit="event.preventDefault();unlock()" autocomplete="off">
     <div class="mh"><h2>Đăng nhập</h2></div><div class="mb">
-    <label class="f"><span>Tài khoản (tên cửa hàng)</span><input id="w-acct" name="ak-shop-${Date.now()}" class="in" value="${esc(saved)}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
-    <label class="f"><span>Mật khẩu (mã PIN)</span><input id="w-pin" name="ak-pin-${Date.now()}" class="in" type="text" inputmode="numeric" autocomplete="off" autocorrect="off" spellcheck="false" style="font-size:24px;text-align:center;letter-spacing:8px;-webkit-text-security:disc;text-security:disc"></label>
+    <label class="f"><span>Tên đăng nhập</span><input id="w-acct" name="ak-shop-${Date.now()}" class="in" value="${esc(saved)}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+    <label class="f"><span>Mật khẩu (mã PIN 6 số)</span><input id="w-pin" name="ak-pin-${Date.now()}" class="in" type="text" inputmode="numeric" autocomplete="off" autocorrect="off" spellcheck="false" style="font-size:24px;text-align:center;letter-spacing:8px;-webkit-text-security:disc;text-security:disc"></label>
     <div class="keypad">${['1', '2', '3', '4', '5', '6', '7', '8', '9', 'C', '0', '⌫'].map(k => `<button type="button" onclick="pinKey('${k}')">${k}</button>`).join('')}</div>
-    <label class="row small" style="margin-top:10px"><input type="checkbox" id="w-rem" ${saved || STORE.getItem('akpos_acct_off') !== '1' ? 'checked' : ''}> Ghi nhớ tài khoản trên máy này</label>
+    <label class="row small" style="margin-top:10px"><input type="checkbox" id="w-rem" ${saved || STORE.getItem('akpos_acct_off') !== '1' ? 'checked' : ''}> Ghi nhớ tên đăng nhập trên máy này</label>
     <div id="w-err" class="small" style="color:var(--bad);min-height:18px;margin-top:6px"></div>
     <button class="btn pri big" style="width:100%;margin-top:4px">Đăng nhập</button>
     <details class="small mut" style="margin-top:10px"><summary style="cursor:pointer">Quên mã PIN?</summary>
@@ -396,13 +401,12 @@ function unlock() {
   const wait = Math.ceil((LOGIN.until - Date.now()) / 1000);
   if (wait > 0) return err(`Nhập sai nhiều lần. Thử lại sau ${wait} giây.`);
   const acct = $('#w-acct').value.trim(), pin = $('#w-pin').value.replace(/\D/g, '');
-  if (!acct) { $('#w-err').textContent = 'Nhập tài khoản (tên cửa hàng)'; return $('#w-acct').focus(); }
-  const okAcct = acctKey(acct) === acctKey(DB.settings.name);
-  const hits = okAcct ? activeStaff().filter(x => x.pin === hashPin(pin)) : [];
-  const u = hits.find(x => x.role === 'chu') || hits[0];
+  if (!acct) { $('#w-err').textContent = 'Nhập tên đăng nhập'; return $('#w-acct').focus(); }
+  const who = loginMatches(acct), okAcct = who.length > 0;
+  const u = who.find(x => x.pin === hashPin(pin));
   if (!u) {
     if (++LOGIN.fails >= 5) { LOGIN.fails = 0; LOGIN.until = Date.now() + 30000; }
-    if (!okAcct) { $('#w-err').textContent = 'Tài khoản không đúng. Tài khoản là tên cửa hàng (đã cài trong mục Cài đặt), gõ không dấu cũng được.'; $('#w-acct').select(); return; }
+    if (!okAcct) { $('#w-err').textContent = 'Tên đăng nhập không đúng. Chủ: gõ tên cửa hàng. Nhân viên: gõ tên của mình (như chủ đã tạo). Gõ không dấu cũng được.'; $('#w-acct').select(); return; }
     return err(pin ? 'Mã PIN không đúng. Hãy bấm lại mã PIN.' : 'Nhập mã PIN');
   }
   LOGIN.fails = 0;
@@ -416,18 +420,19 @@ function staffForm(id) {
   const firstOwner = !activeStaff().some(x => x.role === 'chu' && x.id !== id);
   modal(id ? 'Sửa nhân viên' : 'Thêm người dùng', `
     <label class="f"><span>Tên</span><input id="u-name" class="in" value="${esc(u.name)}" autofocus></label>
-    <label class="f"><span>Mã PIN (4–6 số)${id ? ' – để trống nếu không đổi' : ''}</span><input id="u-pin" class="in" type="password" inputmode="numeric" autocomplete="new-password"></label>
+    <label class="f"><span>Mã PIN (6 số)${id ? ' – để trống nếu không đổi' : ''}</span><input id="u-pin" class="in" type="password" inputmode="numeric" autocomplete="new-password"></label>
     <label class="f"><span>Vai trò</span><select id="u-role" class="in" ${firstOwner ? 'disabled' : ''}>${Object.entries(ROLES).map(([k, v]) => `<option value="${k}" ${u.role === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
     ${firstOwner ? '<p class="small mut">Người dùng đầu tiên phải là Chủ cửa hàng. Hãy nhớ kỹ mã PIN này.</p>' : ''}
-    <p class="small mut">Đăng nhập: tài khoản là <b>tên cửa hàng</b> (${esc(DB.settings.name)}), mật khẩu là <b>mã PIN</b> của từng người. Mỗi người một mã PIN khác nhau.</p>
+    <p class="small mut">Đăng nhập: <b>chủ</b> dùng tên đăng nhập là tên cửa hàng (${esc(DB.settings.name)}); <b>nhân viên</b> dùng chính tên ở ô trên. Mật khẩu là mã PIN 6 số.</p>
     <p class="small mut">Nhân viên: bán hàng, xem hóa đơn, khách hàng, thu nợ, nhập hàng, báo hàng chết. Không xem lợi nhuận, không sửa giá trong đơn, không hủy hóa đơn/phiếu nhập hay trả hàng, không vào sổ quỹ, báo cáo, cài đặt.</p>`,
     `${id && !firstOwner ? `<button class="btn bad" onclick="delStaff('${id}')">Xóa</button><span class="sp"></span>` : ''}<button class="btn" onclick="closeModal()">Hủy</button><button class="btn pri" onclick="saveStaff('${id || ''}')">Lưu</button>`);
 }
 function saveStaff(id) {
   const name = $('#u-name').value.trim(), pin = $('#u-pin').value.trim(), role = $('#u-role').disabled ? 'chu' : $('#u-role').value;
   if (!name) return alert('Nhập tên');
-  if ((!id || pin) && !/^\d{4,6}$/.test(pin)) return alert('Mã PIN gồm 4 đến 6 chữ số');
-  if (pin && activeStaff().some(x => x.id !== id && x.pin === hashPin(pin))) return alert('Mã PIN này đã có người dùng. Mỗi người cần một mã PIN riêng vì mã PIN là mật khẩu đăng nhập.');
+  if ((!id || pin) && !/^\d{6}$/.test(pin)) return alert('Mã PIN phải gồm đúng 6 chữ số');
+  if (activeStaff().some(x => x.id !== id && acctKey(x.name) === acctKey(name))) return alert('Đã có người dùng tên này. Tên dùng để đăng nhập nên mỗi người một tên khác nhau (VD: Na, Na 2).');
+  if (role !== 'chu' && acctKey(name) === acctKey(DB.settings.name)) return alert('Tên nhân viên không được trùng tên cửa hàng.');
   const first = !activeStaff().length;
   if (id) { const u = DB.staff.find(x => x.id === id); u.name = name; u.role = role; if (pin) u.pin = hashPin(pin); }
   else { const u = { id: uid(), name, role, pin: hashPin(pin), active: true }; DB.staff.push(u); if (first) SESS.setItem('akpos_user', u.id); }
@@ -1225,8 +1230,8 @@ VIEWS['cai-dat'] = function () {
     ${s.bankBin && s.bankAcc ? `<button class="btn" onclick="showQR(10000,'THU QR')">Thử hiện mã QR (10.000 đ)</button>` : ''}</div>
   <button class="btn pri big" onclick="saveSettings()">Lưu cài đặt</button>
   <div class="card" style="margin:20px 0 14px"><div class="row"><h2 class="sp" style="margin:0">Người dùng & mã PIN</h2><button class="btn pri" onclick="staffForm()">+ Thêm</button></div>
-    ${activeStaff().length ? `<p class="small" style="margin:8px 0 0">Đăng nhập: tài khoản <b>${esc(DB.settings.name)}</b> (gõ không dấu cũng được) · mật khẩu là mã PIN của từng người.</p>` : ''}
-    ${activeStaff().length ? `<div class="tw" style="margin-top:10px"><table class="t"><tr><th>Tên</th><th>Vai trò</th><th></th></tr>${activeStaff().map(u => `<tr><td>${esc(u.name)}${curUser() && curUser().id === u.id ? ' <span class="tag ok">đang dùng</span>' : ''}</td><td>${ROLES[u.role]}</td><td class="right"><button class="btn sm" onclick="staffForm('${u.id}')">Sửa</button></td></tr>`).join('')}</table></div>`
+    ${activeStaff().length ? `<p class="small" style="margin:8px 0 0">Đăng nhập bằng <b>tên đăng nhập</b> ở bảng dưới (gõ không dấu cũng được) và mã PIN 6 số của từng người. Máy khác muốn dùng chung danh sách này phải bật <b>Đồng bộ</b> cùng tài khoản cửa hàng.</p>` : ''}
+    ${activeStaff().length ? `<div class="tw" style="margin-top:10px"><table class="t"><tr><th>Tên</th><th>Tên đăng nhập</th><th>Vai trò</th><th></th></tr>${activeStaff().map(u => `<tr><td>${esc(u.name)}${curUser() && curUser().id === u.id ? ' <span class="tag ok">đang dùng</span>' : ''}</td><td>${u.role === 'chu' ? `${esc(DB.settings.name)}<div class="small mut">hoặc ${esc(u.name)}</div>` : esc(u.name)}</td><td>${ROLES[u.role]}</td><td class="right"><button class="btn sm" onclick="staffForm('${u.id}')">Sửa</button></td></tr>`).join('')}</table></div>`
       : '<p class="small mut">Chưa bật đăng nhập: ai mở máy cũng dùng được toàn bộ. Thêm người dùng đầu tiên (Chủ cửa hàng) để bật đăng nhập bằng mã PIN, rồi thêm nhân viên.</p>'}
     <p class="small mut">Mã PIN dùng để phân biệt người bán và giới hạn chức năng của nhân viên trên máy, không thay thế mật khẩu tài khoản.</p></div>
   ${window.Sync ? Sync.settingsCard() : ''}
