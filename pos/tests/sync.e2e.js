@@ -137,7 +137,7 @@ const eq = (a, b, m) => ok(a === b || Math.abs(a - b) < 1e-6, `${m} (được ${
   await B.fill('#w-q', '5555'); await B.click('#lock >> text=Vào');
   ok(!(await B.isVisible('#lock')), 'Đúng PIN vào được');
   const nav = await B.textContent('#nav');
-  ok(nav.includes('Bán hàng') && !nav.includes('Báo cáo') && !nav.includes('Sổ quỹ') && !nav.includes('Cài đặt') && !nav.includes('Nhập hàng'), 'Nhân viên không thấy Báo cáo/Sổ quỹ/Nhập hàng/Cài đặt');
+  ok(nav.includes('Bán hàng') && !nav.includes('Báo cáo') && !nav.includes('Sổ quỹ') && !nav.includes('Cài đặt') && nav.includes('Nhập hàng'), 'Nhân viên không thấy Báo cáo/Sổ quỹ/Cài đặt, có Nhập hàng');
   await go(B, 'bao-cao'); await B.waitForTimeout(100); ok(await B.evaluate(() => location.hash) === '#ban-hang', 'Gõ thẳng #bao-cao bị đưa về Bán hàng');
   await B.click('.pcard:has-text("Hàu sữa")'); ok(await B.getAttribute('.ci .pin', 'readonly') !== null, 'Nhân viên không sửa được đơn giá');
   await B.click('text=Thanh toán (không in)'); await sync(B);
@@ -147,6 +147,20 @@ const eq = (a, b, m) => ok(a === b || Math.abs(a - b) < 1e-6, `${m} (được ${
   await B.keyboard.press('Escape');
   await go(B, 'hang-hoa'); await B.waitForTimeout(100);
   ok(!(await B.textContent('#main')).includes('Giá vốn'), 'Nhân viên không thấy giá vốn');
+  const st0 = await B.evaluate(() => DB.products.find(p => p.name === 'Hàu sữa').stock);
+  await B.click('tr:has-text("Hàu sữa") >> text=Hàng chết'); await B.fill('#wo-q', '3');
+  ok(!(await B.isVisible('#wo-v')), 'Nhân viên không thấy giá trị hủy (giá vốn)');
+  await B.click('.mf >> text=Xuất hủy'); await B.waitForTimeout(100);
+  ok(await B.evaluate(s0 => { const p = DB.products.find(p => p.name === 'Hàu sữa'); const c = DB.checks[DB.checks.length - 1]; return Math.abs(p.stock - (s0 - 3)) < 1e-9 && c.kind === 'huy' && c.staff === 'Bé Na'; }, st0), 'Nhân viên báo hàng chết: trừ kho, ghi tên người làm');
+  await go(B, 'nhap-hang'); await B.waitForTimeout(100);
+  ok(await B.evaluate(() => location.hash) === '#nhap-hang', 'Nhân viên vào được Nhập hàng');
+  await B.click('text=+ Tạo phiếu nhập');
+  await B.selectOption('#po-add', await B.evaluate(() => DB.products.find(p => p.name === 'Hàu sữa').id)); await B.click('.mb button.btn.pri:text-is("Thêm")');
+  await B.click('text=Hoàn thành nhập hàng'); await B.waitForTimeout(100);
+  const po = await B.evaluate(() => DB.purchases[DB.purchases.length - 1]);
+  ok(po && po.staff === 'Bé Na', 'Nhân viên tạo phiếu nhập, ghi tên người nhập');
+  await B.click('tr.click >> nth=0'); ok(!(await B.isVisible('text=Hủy phiếu nhập')), 'Nhân viên không có nút Hủy phiếu nhập');
+  await B.keyboard.press('Escape');
   ok(await A.evaluate(() => curUser().name) === 'Anh Khoa', 'Máy A đang đăng nhập Chủ cửa hàng');
 
   ok(errs.length === 0, 'Không có lỗi JavaScript' + (errs.length ? ': ' + errs.join(' | ') : ''));

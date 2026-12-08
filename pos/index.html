@@ -361,7 +361,7 @@ function rangeChips(state, fn) {
 
 /* ============ NHÂN VIÊN & PHÂN QUYỀN ============ */
 const ROLES = { chu: 'Chủ cửa hàng (toàn quyền)', nv: 'Nhân viên bán hàng' };
-const NV_ROUTES = ['ban-hang', 'hoa-don', 'khach-hang', 'hang-hoa'];
+const NV_ROUTES = ['ban-hang', 'hoa-don', 'khach-hang', 'hang-hoa', 'nhap-hang'];
 const hashPin = pin => { let h = 0x811c9dc5; for (const c of 'akpos|' + pin) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; } return h.toString(16); };
 const activeStaff = () => (DB.staff || []).filter(u => u.active !== false);
 function curUser() { if (!activeStaff().length) return null; const id = STORE.getItem('akpos_user'); return activeStaff().find(u => u.id === id) || null; }
@@ -785,9 +785,11 @@ VIEWS['hang-hoa'] = function () {
   const cats = [...new Set(DB.products.map(p => p.cat).filter(Boolean))];
   const list = DB.products.filter(p => (!HH.cat || p.cat === HH.cat) && (!q || norm(p.name).includes(q) || norm(p.code).includes(q)));
   const val = DB.products.reduce((s, p) => s + Math.max(0, p.stock) * p.cost, 0); const own = isOwner();
-  if (!own) return `<div class="page"><h1>Hàng hóa</h1><input class="in" style="max-width:320px;margin-bottom:10px" placeholder="Tìm tên, mã hàng" value="${esc(HH.q)}" onchange="HH.q=this.value;render()">
-  <div class="tw"><table class="t"><tr><th>Mã</th><th>Tên hàng</th><th class="right">Giá bán</th><th class="right">Tồn kho</th></tr>
-  ${list.filter(p => p.active !== false).map(p => `<tr><td>${esc(p.code)}</td><td>${esc(p.name)}</td><td class="right">${money(p.price)}${p.price2 ? `<div class="small mut">Sỉ: ${money(p.price2)}</div>` : ''}</td><td class="right">${qty(p.stock)} ${esc(p.unit)}</td></tr>`).join('')}</table></div></div>`;
+  if (!own) return `<div class="page"><div class="row" style="margin-bottom:14px"><h1 style="margin:0" class="sp">Hàng hóa</h1><button class="btn" onclick="stockHistory()">Lịch sử hàng chết / hủy</button></div>
+  <input class="in" style="max-width:320px;margin-bottom:10px" placeholder="Tìm tên, mã hàng" value="${esc(HH.q)}" onchange="HH.q=this.value;render()">
+  <div class="tw"><table class="t"><tr><th>Mã</th><th>Tên hàng</th><th class="right">Giá bán</th><th class="right">Tồn kho</th><th></th></tr>
+  ${list.filter(p => p.active !== false).map(p => `<tr><td>${esc(p.code)}</td><td>${esc(p.name)}</td><td class="right">${money(p.price)}${p.price2 ? `<div class="small mut">Sỉ: ${money(p.price2)}</div>` : ''}</td><td class="right">${qty(p.stock)} ${esc(p.unit)}</td>
+    <td class="right"><button class="btn sm" onclick="writeOff('${p.id}')">Hàng chết</button></td></tr>`).join('')}</table></div></div>`;
   return `<div class="page"><div class="row" style="margin-bottom:14px"><h1 style="margin:0" class="sp">Hàng hóa</h1>
     <button class="btn" onclick="stockHistory()">Lịch sử kho</button>
     <label class="btn">Nhập từ Excel<input type="file" accept=".csv,text/csv" style="display:none" onchange="importProducts(this.files[0]);this.value=''"></label>
@@ -844,22 +846,24 @@ function stockCheck(id) {
 }
 function writeOff(id) {
   const p = prod(id);
-  modal('Xuất hủy: ' + esc(p.name), `<p>Tồn hiện tại: <b>${qty(p.stock)} ${esc(p.unit)}</b> · Giá vốn: ${money(p.cost)}/${esc(p.unit)}</p>
+  const own = isOwner();
+  modal('Xuất hủy: ' + esc(p.name), `<p>Tồn hiện tại: <b>${qty(p.stock)} ${esc(p.unit)}</b>${own ? ` · Giá vốn: ${money(p.cost)}/${esc(p.unit)}` : ''}</p>
     <label class="f"><span>Số lượng hủy (${esc(p.unit)})</span><input id="wo-q" class="in" inputmode="decimal" autofocus oninput="$('#wo-v').textContent=money(numQ(this.value)*${p.cost})"></label>
     <label class="f"><span>Lý do</span><input id="wo-n" class="in" list="dl-wo" value="Hàng chết"><datalist id="dl-wo"><option value="Hàng chết"><option value="Hàng hỏng / ươn"><option value="Hao hụt khi sơ chế"><option value="Hao hụt nước / đá"></datalist></label>
-    <div>Giá trị hủy: <b id="wo-v" style="color:var(--bad)">0</b> đ</div>`,
+    <div ${own ? '' : 'hidden'}>Giá trị hủy: <b id="wo-v" style="color:var(--bad)">0</b> đ</div>`,
     `<button class="btn" onclick="closeModal()">Hủy</button><button class="btn pri" onclick="saveWriteOff('${id}')">Xuất hủy</button>`);
 }
 function saveWriteOff(id) {
   const p = prod(id); const q = numQ($('#wo-q').value); if (q <= 0) return alert('Nhập số lượng hủy');
   const after = +(p.stock - q).toFixed(3);
-  DB.checks.push({ id: uid(), code: nextCode('XH'), kind: 'huy', date: Date.now(), pid: id, name: p.name, before: p.stock, after, diff: -q, value: -q * p.cost, note: $('#wo-n').value });
+  DB.checks.push({ id: uid(), code: nextCode('XH'), kind: 'huy', date: Date.now(), pid: id, name: p.name, before: p.stock, after, diff: -q, value: -q * p.cost, note: $('#wo-n').value, staff: (curUser() || {}).name || '' });
   p.stock = after; save(); closeModal(); render(); toast(`Đã xuất hủy ${qty(q)} ${p.unit}`);
 }
 function stockHistory() {
   const list = DB.checks.slice().sort((a, b) => b.date - a.date);
-  modal('Lịch sử kiểm kho & xuất hủy', `<div class="tw" style="max-height:60vh"><table class="t"><tr><th>Mã</th><th>Thời gian</th><th>Hàng</th><th class="right">Chênh lệch</th><th class="right">Giá trị</th><th>Lý do</th></tr>
-    ${list.map(c => `<tr><td>${c.code}</td><td>${dtStr(c.date)}</td><td>${esc(c.name)}</td><td class="right">${c.diff > 0 ? '+' : ''}${qty(c.diff)}</td><td class="right" style="color:${c.value < 0 ? 'var(--bad)' : 'inherit'}">${money(c.value)}</td><td>${esc(c.note)}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">Chưa có</td></tr>'}</table></div>`,
+  const own = isOwner();
+  modal('Lịch sử kiểm kho & xuất hủy', `<div class="tw" style="max-height:60vh"><table class="t"><tr><th>Mã</th><th>Thời gian</th><th>Hàng</th><th class="right">Chênh lệch</th>${own ? '<th class="right">Giá trị</th>' : ''}<th>Lý do</th><th>Người làm</th></tr>
+    ${list.map(c => `<tr><td>${c.code}</td><td>${dtStr(c.date)}</td><td>${esc(c.name)}</td><td class="right">${c.diff > 0 ? '+' : ''}${qty(c.diff)}</td>${own ? `<td class="right" style="color:${c.value < 0 ? 'var(--bad)' : 'inherit'}">${money(c.value)}</td>` : ''}<td>${esc(c.note)}</td><td>${esc(c.staff || '')}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">Chưa có</td></tr>'}</table></div>`,
     `<button class="btn" onclick="closeModal()">Đóng</button>`, { wide: true });
 }
 function parseCSV(text) {
@@ -952,7 +956,7 @@ function savePO() {
   const total = Math.round(PO.items.reduce((s, l) => s + l.qty * l.cost, 0));
   const paid = Math.min(total, PO.paid == null ? total : PO.paid);
   if (paid < total && !PO.sup) return alert('Hãy chọn nhà cung cấp để ghi nợ phần chưa trả.');
-  const po = { id: uid(), code: nextCode('PN'), date: Date.now(), sup: PO.sup, items: PO.items.filter(l => l.qty > 0), total, paid, note: PO.note };
+  const po = { id: uid(), code: nextCode('PN'), date: Date.now(), sup: PO.sup, items: PO.items.filter(l => l.qty > 0), total, paid, note: PO.note, staff: (curUser() || {}).name || '' };
   po.items.forEach(l => {
     const p = prod(l.pid); const old = Math.max(0, p.stock);
     p.cost = old + l.qty > 0 ? Math.round((old * p.cost + l.qty * l.cost) / (old + l.qty)) : l.cost; // giá vốn bình quân
@@ -964,13 +968,14 @@ function savePO() {
 }
 function viewPO(id) {
   const i = DB.purchases.find(x => x.id === id);
-  modal('Phiếu nhập ' + i.code, `<div class="mut small" style="margin-bottom:10px">${dtStr(i.date)} · ${esc((partner(i.sup) || {}).name || '—')}</div>
+  modal('Phiếu nhập ' + i.code, `<div class="mut small" style="margin-bottom:10px">${dtStr(i.date)} · ${esc((partner(i.sup) || {}).name || '—')}${i.staff ? ' · Người nhập: ' + esc(i.staff) : ''}</div>
   <div class="tw"><table class="t"><tr><th>Hàng</th><th class="right">SL</th><th class="right">Giá nhập</th><th class="right">Thành tiền</th></tr>
   ${i.items.map(l => { const p = prod(l.pid) || {}; return `<tr><td>${esc(p.name)}</td><td class="right">${qty(l.qty)} ${esc(p.unit)}</td><td class="right">${money(l.cost)}</td><td class="right">${money(l.qty * l.cost)}</td></tr>`; }).join('')}</table></div>
   <p>Tổng: <b>${money(i.total)}</b> · Đã trả: <b>${money(i.paid)}</b>${i.note ? '<br>Ghi chú: ' + esc(i.note) : ''}</p>${i.status === 'cancel' ? '<p class="tag bad">Phiếu đã hủy</p>' : ''}`,
-  `${i.status !== 'cancel' ? `<button class="btn bad" onclick="cancelPO('${i.id}')">Hủy phiếu nhập</button><span class="sp"></span>` : ''}<button class="btn" onclick="closeModal()">Đóng</button>`, { wide: true });
+  `${i.status !== 'cancel' && isOwner() ? `<button class="btn bad" onclick="cancelPO('${i.id}')">Hủy phiếu nhập</button><span class="sp"></span>` : ''}<button class="btn" onclick="closeModal()">Đóng</button>`, { wide: true });
 }
 function cancelPO(id) {
+  if (!isOwner()) return;
   const i = DB.purchases.find(x => x.id === id);
   if (!confirmBox(`Hủy phiếu nhập ${i.code}? Hàng sẽ bị trừ khỏi kho, công nợ và tiền đã trả của phiếu được hoàn lại.`)) return;
   i.status = 'cancel';
