@@ -166,6 +166,26 @@ const eq = (a, b, m) => ok(Math.abs(a - b) < 1e-6, `${m} (được ${a}, cần $
   ok(/lai-lo-\d{4}\.csv/.test(dl.suggestedFilename()), 'Xuất Excel lãi lỗ');
   await p.click('.mf >> text=Đóng');
 
+  console.log('F16 Bản dự phòng tự động + nhắc sao lưu');
+  await p.waitForTimeout(300);
+  const snaps = await db(() => new Promise(ok => { const r = indexedDB.open('akpos_snap', 1); r.onsuccess = () => { const q = r.result.transaction('snaps').objectStore('snaps').getAll(); q.onsuccess = () => ok(q.result.map(x => ({ day: x.day, n: x.n }))); }; }));
+  ok(snaps.length === 1 && snaps[0].day === await db(() => isoDay(Date.now())), 'Tự tạo 1 bản dự phòng trong ngày');
+  // giả lập: có bản dự phòng hôm qua với 1 hóa đơn ít hơn
+  const nInv = await db(() => DB.invoices.length);
+  await db(() => new Promise(ok => { const r = indexedDB.open('akpos_snap', 1); r.onsuccess = () => { const d = JSON.parse(JSON.stringify(DB)); d.invoices.pop(); const y = isoDay(Date.now() - 864e5);
+    const t = r.result.transaction('snaps', 'readwrite'); t.objectStore('snaps').put({ day: y, at: Date.now() - 864e5, n: { products: d.products.length, invoices: d.invoices.length }, data: JSON.stringify(d) }); t.oncomplete = ok; }; }));
+  await go('cai-dat'); await p.waitForTimeout(300);
+  ok((await p.$$('#snap-list tr')).length === 3, 'Cài đặt liệt kê 2 bản dự phòng');
+  await p.click('#snap-list tr:nth-child(3) >> button:has-text("Khôi phục")'); await p.waitForTimeout(200);
+  eq(await db(() => DB.invoices.length), nInv - 1, 'Khôi phục bản dự phòng hôm qua');
+  await p.waitForTimeout(200); ok(await p.isVisible('#snap-list >> text=Trước lần khôi phục gần nhất'), 'Tự giữ dữ liệu trước khi khôi phục');
+  await p.click('#snap-list tr:has-text("Trước lần khôi phục") >> button:has-text("Khôi phục")'); await p.waitForTimeout(300);
+  eq(await db(() => DB.invoices.length), nInv, 'Hoàn tác khôi phục: đủ hóa đơn như cũ');
+  await db(() => { DB.lastBackup = Date.now() - 5 * 864e5; save(); render(); });
+  ok(await p.isVisible('#bkbar >> text=5 ngày chưa sao lưu'), 'Quá 3 ngày chưa sao lưu: hiện nhắc');
+  const [bk] = await Promise.all([p.waitForEvent('download'), p.click('#bkbar >> text=Tải file sao lưu')]);
+  ok(/saoluu-/.test(bk.suggestedFilename()) && !(await p.isVisible('#bkbar')), 'Bấm tải sao lưu: tải file, tắt nhắc');
+
   console.log('F11 Nhập hàng hóa từ file Excel (CSV)');
   await go('hang-hoa');
   const csv = '﻿Mã;Tên;Nhóm;ĐVT;Giá vốn;Giá bán;Giá sỉ;Tồn kho\nTOM02;Tôm sú sống;Tôm;kg;380000;500000;460000;15\n;"Bề bề; loại 1";Tôm;kg;200000;280000;;6\n';

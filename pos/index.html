@@ -114,6 +114,7 @@ table.t tr.click:hover td{background:#f5fafd}
 .modal{background:#fff;border-radius:14px;width:100%;max-width:560px;max-height:92vh;display:flex;flex-direction:column}
 .modal.wide{max-width:860px}
 .modal.wide:has(table.pl){max-width:1240px}
+.bkbar{position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:40;background:#fff7ed;border:1px solid #fdba74;color:#9a3412;border-radius:10px;padding:8px 10px;box-shadow:0 4px 14px #0002;display:flex;gap:8px;align-items:center;font-size:14px;max-width:calc(100% - 20px);flex-wrap:wrap}
 table.pl td,table.pl th{white-space:nowrap}
 .modal .mh{padding:14px 16px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px}
 .modal .mh h2{margin:0;flex:1}
@@ -306,7 +307,7 @@ migrate();
 catalogUpgrade();
 function save() {
   recompute();
-  try { STORE.setItem(KEY, JSON.stringify(DB)); if (window.Sync) Sync.schedule(); }
+  try { STORE.setItem(KEY, JSON.stringify(DB)); if (window.Sync) Sync.schedule(); if (window.SNAP) SNAP.daily(); }
   catch (e) { if (!window._saveWarned) { window._saveWarned = true; alert('Không lưu được dữ liệu (bộ nhớ đầy?). Hãy sao lưu và xóa bớt dữ liệu cũ.'); } }
 }
 save();
@@ -497,6 +498,7 @@ function render() {
   $('#main').innerHTML = v();
   if (v.after) v.after();
   document.title = (NAV.find(n => n[0] === r) || NAV[0])[2] + ' – ' + DB.settings.name;
+  if (window.SNAP) { SNAP.daily(); backupNag(); if (r === 'cai-dat') SNAP.card(); }
 }
 window.addEventListener('hashchange', () => { closeModal(); render(); });
 function toggleNav() {
@@ -1368,7 +1370,10 @@ VIEWS['cai-dat'] = function () {
     <div class="row"><button class="btn pri" onclick="backup()">⬇ Tải file sao lưu</button>
     <label class="btn">⬆ Khôi phục từ file<input type="file" accept=".json,application/json" style="display:none" onchange="restore(this.files[0])"></label>
     <button class="btn" onclick="exportCSV('invoices')">Xuất hóa đơn ra Excel</button></div>
-    <p class="small mut">Lần sao lưu gần nhất: ${DB.lastBackup ? dtStr(DB.lastBackup) : 'chưa có'}</p></div>
+    <p class="small mut">Lần sao lưu gần nhất: ${DB.lastBackup ? dtStr(DB.lastBackup) : 'chưa có'}</p>
+    <h3 style="margin:14px 0 6px;font-size:15px">Bản dự phòng tự động trên máy này (7 ngày gần nhất)</h3>
+    <p class="small mut">Mỗi ngày phần mềm tự giữ lại dữ liệu lúc đầu ngày. Dùng khi lỡ xóa nhầm, sửa nhầm hoặc khôi phục nhầm file. Bản này nằm trong trình duyệt nên <b>không thay được file sao lưu</b> khi mất máy hay xóa dữ liệu trình duyệt.</p>
+    <div id="snap-list"><p class="small mut">Đang tải…</p></div></div>
   <div class="card"><h2>Vùng nguy hiểm</h2><div class="row">
     <button class="btn bad" onclick="wipe(false)">Xóa toàn bộ giao dịch (giữ hàng hóa, khách)</button>
     <button class="btn bad" onclick="wipe(true)">Xóa sạch tất cả dữ liệu</button></div></div></div>`;
@@ -1381,7 +1386,57 @@ function saveSettings() {
 function download(name, text, type) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; document.body.appendChild(a); a.click(); a.remove();
 }
-function backup() { DB.lastBackup = Date.now(); save(); download(`saoluu-${isoDay(Date.now())}.json`, JSON.stringify(DB), 'application/json'); }
+function backup() { DB.lastBackup = Date.now(); save(); download(`saoluu-${isoDay(Date.now())}.json`, JSON.stringify(DB), 'application/json'); const b = $('#bkbar'); if (b) b.remove(); }
+
+/* ---- Bản dự phòng tự động trong máy (IndexedDB): mỗi ngày 1 bản, giữ 7 ngày ---- */
+const SNAP = (() => {
+  const KEEP = 7; let dbp = null, last = '';
+  const open = () => dbp || (dbp = new Promise((ok, no) => {
+    try { const r = indexedDB.open('akpos_snap', 1); r.onupgradeneeded = () => r.result.createObjectStore('snaps', { keyPath: 'day' }); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); }
+    catch (e) { no(e); }
+  }));
+  const tx = (mode, fn) => open().then(db => new Promise((ok, no) => { const t = db.transaction('snaps', mode); const st = t.objectStore('snaps'); const out = fn(st); t.oncomplete = () => ok(out && out.result); t.onerror = () => no(t.error); }));
+  const UNDO = 'undo'; // bản giữ lại ngay trước lần khôi phục gần nhất
+  const list = () => tx('readonly', st => st.getAll()).then(a => (a || []).sort((x, y) => (y.day === UNDO) - (x.day === UNDO) || y.day.localeCompare(x.day)));
+  // Chụp dữ liệu lúc bắt đầu ngày (lần lưu đầu tiên trong ngày) = dữ liệu cuối ngày hôm trước.
+  async function daily() {
+    const day = isoDay(Date.now()); if (last === day || !DB.products.length) return; last = day;
+    try {
+      const have = await tx('readonly', st => st.get(day)); if (have) return;
+      await tx('readwrite', st => st.put({ day, at: Date.now(), n: { products: DB.products.length, invoices: DB.invoices.length }, data: JSON.stringify(DB) }));
+      const all = (await list()).filter(x => x.day !== UNDO); for (const x of all.slice(KEEP)) await tx('readwrite', st => st.delete(x.day));
+    } catch (e) { last = ''; }
+  }
+  async function card() {
+    let a = []; try { a = await list(); } catch (e) { }
+    const el = $('#snap-list'); if (!el) return;
+    el.innerHTML = a.length ? `<div class="tw"><table class="t"><tr><th>Bản dự phòng</th><th class="right">Hàng hóa</th><th class="right">Hóa đơn</th><th></th></tr>${a.map(x => `<tr><td>${x.day === UNDO ? '<b>Trước lần khôi phục gần nhất</b>' : 'Đầu ngày ' + x.day.split('-').reverse().join('/')}<div class="small mut">lưu lúc ${dtStr(x.at)}</div></td><td class="right">${x.n.products}</td><td class="right">${x.n.invoices}</td>
+      <td class="right" style="white-space:nowrap"><button class="btn sm" onclick="SNAP.download('${x.day}')">Tải về</button> <button class="btn sm bad" onclick="SNAP.restore('${x.day}')">Khôi phục</button></td></tr>`).join('')}</table></div>`
+      : '<p class="small mut">Chưa có bản dự phòng (phần mềm tự tạo mỗi ngày khi bạn dùng).</p>';
+  }
+  const get = day => tx('readonly', st => st.get(day));
+  async function download(day) { const x = await get(day); if (x) window.download(`dutphong-${day}.json`, x.data, 'application/json'); }
+  async function restore(day) {
+    const x = await get(day); if (!x) return;
+    const what = day === UNDO ? 'dữ liệu trước lần khôi phục gần nhất' : 'dữ liệu đầu ngày ' + day.split('-').reverse().join('/');
+    if (!confirmBox(`Quay lại ${what}? Dữ liệu hiện tại sẽ được giữ ở mục “Trước lần khôi phục gần nhất” để bạn quay lại nếu cần.`)) return;
+    await tx('readwrite', st => st.put({ day: UNDO, at: Date.now(), n: { products: DB.products.length, invoices: DB.invoices.length }, data: JSON.stringify(DB) }));
+    DB = Object.assign(emptyDB(), JSON.parse(x.data)); migrate(); save(); loadDrafts(); render(); toast('Đã khôi phục bản dự phòng');
+  }
+  return { daily, card, download, restore };
+})();
+window.SNAP = SNAP;
+// Nhắc tải file sao lưu khi chưa bật đồng bộ và đã lâu chưa sao lưu.
+function backupNag() {
+  const old = $('#bkbar'); if (old) old.remove();
+  if (!isOwner() || !curUser() || (window.Sync && Sync.on()) || SESS.getItem('akpos_nag_off')) return;
+  if (!STORE.getItem('akpos_first')) STORE.setItem('akpos_first', String(Date.now()));
+  const since = DB.lastBackup || +STORE.getItem('akpos_first'); const days = Math.floor((Date.now() - since) / 864e5);
+  if (days < 3) return;
+  const d = document.createElement('div'); d.id = 'bkbar'; d.className = 'bkbar';
+  d.innerHTML = `⚠️ ${DB.lastBackup ? `Đã ${days} ngày chưa sao lưu dữ liệu.` : 'Chưa sao lưu dữ liệu lần nào.'} <button class="btn sm pri" onclick="backup()">⬇ Tải file sao lưu</button> <button class="btn sm" onclick="SESS.setItem('akpos_nag_off','1');this.parentNode.remove()">Để sau</button>`;
+  document.body.appendChild(d);
+}
 function restore(file) {
   if (!file) return; const r = new FileReader();
   r.onload = () => {
