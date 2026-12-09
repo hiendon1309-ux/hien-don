@@ -139,17 +139,22 @@ const eq = (a, b, m) => ok(Math.abs(a - b) < 1e-6, `${m} (được ${a}, cần $
   await p.keyboard.press('Escape');
 
   console.log('F15 Lãi lỗ theo tháng');
-  await go('so-quy'); await p.click('text=+ Phiếu chi'); await p.fill('#c-cat', 'Tiền thuê mặt bằng'); await p.fill('#c-amt', '5.000.000');
+  await go('so-quy'); await p.click('text=+ Phiếu chi'); await p.selectOption('#c-cat', 'Tiền thuê mặt bằng'); await p.fill('#c-amt', '5.000.000');
   const lastM = await db(() => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); d.setDate(15); return isoDay(d); });
   await p.fill('#c-date', lastM); await p.fill('#c-doc', 'HD thue 2026'); await p.click('.mf >> text=Lưu');
-  await p.click('text=+ Phiếu chi'); await p.fill('#c-cat', 'Điện nước'); await p.fill('#c-amt', '800.000'); await p.click('.mf >> text=Lưu');
-  await p.click('text=+ Phiếu chi'); await p.fill('#c-cat', 'Chủ rút tiền'); await p.fill('#c-amt', '1.000.000'); await p.click('.mf >> text=Lưu');
+  await p.click('text=+ Phiếu chi'); await p.selectOption('#c-cat', 'Tiền điện'); await p.fill('#c-amt', '800.000'); await p.click('.mf >> text=Lưu');
+  await p.click('text=+ Phiếu chi'); await p.selectOption('#c-cat', 'Chủ rút tiền'); await p.fill('#c-amt', '1.000.000'); await p.click('.mf >> text=Lưu');
+  await p.click('text=+ Phiếu chi'); await p.selectOption('#c-cat', '__x'); await p.fill('#c-cat-x', 'Tiền mua cây cảnh'); await p.fill('#c-amt', '100.000'); await p.click('.mf >> text=Lưu');
+  await p.click('text=+ Phiếu chi');
+  ok((await p.$$('#c-cat option')).length > 30 && await p.isVisible('#c-cat') && (await p.textContent('#c-cat')).includes('Tiền mua cây cảnh'), 'Danh sách loại chi đầy đủ, nhớ loại tự thêm');
+  await p.click('.mf >> text=Hủy');
   const pl = await db(() => { const n = new Date(); const a = +new Date(n.getFullYear(), n.getMonth(), 1), b = +new Date(n.getFullYear(), n.getMonth() + 1, 1);
     const pa = +new Date(n.getFullYear(), n.getMonth() - 1, 1); const cur = plData(a, b), prev = plData(pa, a), e = eodData(isoDay(Date.now()));
     return { cur, prev, eodNet: e.sales - e.retTotal }; });
   eq(pl.cur.net, pl.eodNet, 'Lãi lỗ tháng này: doanh thu thuần khớp báo cáo cuối ngày');
-  eq(pl.cur.exp['Điện nước'] || 0, 800000, 'Chi điện nước 800.000 vào tháng này');
+  eq(pl.cur.exp['Tiền điện'] || 0, 800000, 'Chi tiền điện 800.000 vào tháng này');
   ok(!pl.cur.exp['Chủ rút tiền'], 'Chủ rút tiền không tính vào chi phí');
+  eq(pl.cur.exp['Tiền mua cây cảnh'] || 0, 100000, 'Loại chi tự gõ có trong lãi lỗ');
   eq(pl.prev.exp['Tiền thuê mặt bằng'] || 0, 5000000, 'Phiếu chi ghi lùi ngày: tiền thuê vào tháng trước');
   ok(pl.cur.dead > 0, 'Hàng chết (xuất hủy) có trong lãi lỗ');
   eq(pl.cur.profit, pl.cur.gross - pl.cur.dead - pl.cur.adj - pl.cur.expT + pl.cur.other, 'Lợi nhuận ròng = gộp − hàng chết − kiểm kho − chi phí + thu khác');

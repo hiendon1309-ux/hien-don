@@ -1142,9 +1142,27 @@ function savePayDebt(id) {
 /* ============ SỔ QUỸ ============ */
 const SQ = { range: 'today', method: '' };
 function sqRange(k, f, t) { SQ.range = k; if (f != null) SQ.from = f; if (t != null) SQ.to = t; render(); }
-const CASH_CATS = { thu: ['Thu khác', 'Góp vốn'], chi: ['Tiền thuê mặt bằng', 'Lương nhân viên', 'Điện nước', 'Đá lạnh / vận chuyển', 'Bao bì, túi, hộp', 'Sửa chữa, thiết bị', 'Phí ngân hàng, phần mềm', 'Thuế, phí', 'Chi phí khác', 'Chủ rút tiền'] };
-// Không tính vào lãi lỗ: tiền vốn chủ góp vào / rút ra.
-const NOT_PL = ['Góp vốn', 'Chủ rút tiền'];
+// Loại thu / chi theo nhóm (dành cho cửa hàng hải sản). Thứ tự này cũng là thứ tự dòng trong báo cáo lãi lỗ.
+const CASH_GROUPS = {
+  chi: [
+    ['Mặt bằng & tiện ích', ['Tiền thuê mặt bằng', 'Tiền điện', 'Tiền nước', 'Internet, điện thoại', 'Phí chợ, vệ sinh, rác, an ninh']],
+    ['Nhân viên', ['Lương nhân viên', 'Thưởng, phụ cấp, làm thêm', 'Ăn uống nhân viên', 'Bảo hiểm nhân viên']],
+    ['Giữ hàng & sơ chế', ['Đá lạnh', 'Muối, oxy, thuốc xử lý nước bể', 'Bao bì, túi, hộp xốp, băng keo', 'Dụng cụ sơ chế (dao, thớt, găng, rổ…)', 'Gas, than, nước chấm, gia vị (chế biến)', 'Vệ sinh, khử trùng cửa hàng']],
+    ['Vận chuyển', ['Xăng xe, gửi xe', 'Phí bốc xếp, vận chuyển ở chợ đầu mối', 'Ship, giao hàng cho khách', 'Phí app giao hàng (Grab, ShopeeFood…)']],
+    ['Thiết bị', ['Sửa chữa, bảo dưỡng (tủ đông, bể, máy sục…)', 'Mua dụng cụ, thiết bị nhỏ']],
+    ['Bán hàng', ['Quảng cáo (Facebook, Zalo, TikTok…)', 'Khuyến mãi, quà tặng khách']],
+    ['Tài chính & thuế', ['Phí ngân hàng, phần mềm, hóa đơn điện tử', 'Lãi vay', 'Thuế, lệ phí (môn bài…)']],
+    ['Khác', ['Chi phí khác']],
+    ['Không tính vào lãi lỗ', ['Chủ rút tiền', 'Trả nợ gốc khoản vay', 'Mua tài sản lớn (xe, tủ đông, quầy…)']],
+  ],
+  thu: [
+    ['Thu nhập khác', ['Thu khác', 'Bán phế liệu (thùng xốp, vỏ…)', 'Thanh lý tài sản']],
+    ['Không tính vào lãi lỗ', ['Góp vốn', 'Vay tiền']],
+  ],
+};
+const CASH_CATS = { chi: CASH_GROUPS.chi.flatMap(g => g[1]), thu: CASH_GROUPS.thu.flatMap(g => g[1]) };
+// Không tính vào lãi lỗ: tiền vốn, tiền vay, tài sản lớn.
+const NOT_PL = CASH_GROUPS.chi.concat(CASH_GROUPS.thu).filter(g => g[0] === 'Không tính vào lãi lỗ').flatMap(g => g[1]);
 VIEWS['so-quy'] = function () {
   const [a, b] = rangeOf(SQ.range, SQ.from, SQ.to);
   const all = DB.cash.filter(c => !SQ.method || c.method === SQ.method);
@@ -1167,13 +1185,17 @@ VIEWS['so-quy'] = function () {
 };
 function cashForm(type) {
   modal(type === 'thu' ? 'Phiếu thu' : 'Phiếu chi', `
-    <label class="f"><span>Loại ${type === 'thu' ? 'thu' : 'chi'}</span><input id="c-cat" class="in" list="dl-cc" value="${CASH_CATS[type][0]}"><datalist id="dl-cc">${CASH_CATS[type].map(c => `<option value="${c}">`).join('')}</datalist></label>
+    <label class="f"><span>Loại ${type === 'thu' ? 'thu' : 'chi'}</span><select id="c-cat" class="in" onchange="$('#c-cat-x').hidden=this.value!=='__x';if(this.value==='__x')$('#c-cat-x').focus()">
+      ${CASH_GROUPS[type].map(([g, cs]) => `<optgroup label="${esc(g)}">${cs.map(c => `<option>${esc(c)}</option>`).join('')}</optgroup>`).join('')}
+      ${(() => { const own = [...new Set(DB.cash.filter(c => c.manual && c.type === type && !CASH_CATS[type].includes(c.cat)).map(c => c.cat))]; return own.length ? `<optgroup label="Loại bạn đã tự thêm">${own.map(c => `<option>${esc(c)}</option>`).join('')}</optgroup>` : ''; })()}
+      <option value="__x">✎ Loại khác (tự gõ)…</option></select>
+      <input id="c-cat-x" class="in" hidden placeholder="Gõ tên loại ${type === 'thu' ? 'thu' : 'chi'}" style="margin-top:6px"></label>
     <div class="grid2"><label class="f"><span>Số tiền</span><input id="c-amt" class="in" inputmode="numeric" autofocus></label>
     <label class="f"><span>Ngày</span><input id="c-date" class="in" type="date" value="${isoDay(Date.now())}" max="${isoDay(Date.now())}"></label></div>
     <label class="f"><span>Hình thức</span><select id="c-m" class="in">${Object.entries(METHODS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label>
     <label class="f"><span>Nội dung</span><input id="c-note" class="in"></label>
     ${type === 'chi' ? '<label class="f"><span>Số hóa đơn / chứng từ (nếu có)</span><input id="c-doc" class="in" placeholder="VD: HĐ 0001234, hợp đồng thuê…"></label>' : ''}
-    <p class="small mut">Ghi chi phí đúng loại để báo cáo lãi lỗ theo tháng chính xác. “Chủ rút tiền” và “Góp vốn” không tính vào lãi lỗ.</p>`,
+    <p class="small mut">Ghi đúng loại để báo cáo lãi lỗ theo tháng chính xác. Các loại trong nhóm “Không tính vào lãi lỗ” (chủ rút tiền, góp vốn, vay/trả nợ gốc, mua tài sản lớn) chỉ ghi vào quỹ, không tính là chi phí hay thu nhập.</p>`,
     `<button class="btn" onclick="closeModal()">Hủy</button><button class="btn pri" onclick="saveCash('${type}')">Lưu</button>`);
 }
 function saveCash(type) {
@@ -1182,7 +1204,7 @@ function saveCash(type) {
   const date = !dv || dv === today ? Date.now() : +new Date(dv + 'T12:00');
   if (date > Date.now() + 6e4) return alert('Không chọn ngày trong tương lai');
   const doc = $('#c-doc') ? $('#c-doc').value.trim() : '';
-  DB.cash.push({ id: uid(), code: nextCode(type === 'thu' ? 'TT' : 'PC'), date, type, amount: amt, method: $('#c-m').value, cat: $('#c-cat').value.trim() || 'Khác', note: $('#c-note').value, doc, manual: true });
+  DB.cash.push({ id: uid(), code: nextCode(type === 'thu' ? 'TT' : 'PC'), date, type, amount: amt, method: $('#c-m').value, cat: ($('#c-cat').value === '__x' ? $('#c-cat-x').value.trim() : $('#c-cat').value) || (type === 'thu' ? 'Thu khác' : 'Chi phí khác'), note: $('#c-note').value, doc, manual: true });
   save(); closeModal(); render(); toast('Đã lưu phiếu');
 }
 function delCash(id) { if (!confirmBox('Xóa phiếu này?')) return; DB.cash = DB.cash.filter(c => c.id !== id); save(); render(); }
