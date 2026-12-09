@@ -138,6 +138,29 @@ const eq = (a, b, m) => ok(Math.abs(a - b) < 1e-6, `${m} (được ${a}, cần $
   await go('bao-cao'); await p.click('text=Báo cáo cuối ngày'); ok(await p.isVisible('text=Doanh thu thuần'), 'Mở được báo cáo cuối ngày');
   await p.keyboard.press('Escape');
 
+  console.log('F15 Lãi lỗ theo tháng');
+  await go('so-quy'); await p.click('text=+ Phiếu chi'); await p.fill('#c-cat', 'Tiền thuê mặt bằng'); await p.fill('#c-amt', '5.000.000');
+  const lastM = await db(() => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); d.setDate(15); return isoDay(d); });
+  await p.fill('#c-date', lastM); await p.fill('#c-doc', 'HD thue 2026'); await p.click('.mf >> text=Lưu');
+  await p.click('text=+ Phiếu chi'); await p.fill('#c-cat', 'Điện nước'); await p.fill('#c-amt', '800.000'); await p.click('.mf >> text=Lưu');
+  await p.click('text=+ Phiếu chi'); await p.fill('#c-cat', 'Chủ rút tiền'); await p.fill('#c-amt', '1.000.000'); await p.click('.mf >> text=Lưu');
+  const pl = await db(() => { const n = new Date(); const a = +new Date(n.getFullYear(), n.getMonth(), 1), b = +new Date(n.getFullYear(), n.getMonth() + 1, 1);
+    const pa = +new Date(n.getFullYear(), n.getMonth() - 1, 1); const cur = plData(a, b), prev = plData(pa, a), e = eodData(isoDay(Date.now()));
+    return { cur, prev, eodNet: e.sales - e.retTotal }; });
+  eq(pl.cur.net, pl.eodNet, 'Lãi lỗ tháng này: doanh thu thuần khớp báo cáo cuối ngày');
+  eq(pl.cur.exp['Điện nước'] || 0, 800000, 'Chi điện nước 800.000 vào tháng này');
+  ok(!pl.cur.exp['Chủ rút tiền'], 'Chủ rút tiền không tính vào chi phí');
+  eq(pl.prev.exp['Tiền thuê mặt bằng'] || 0, 5000000, 'Phiếu chi ghi lùi ngày: tiền thuê vào tháng trước');
+  ok(pl.cur.dead > 0, 'Hàng chết (xuất hủy) có trong lãi lỗ');
+  eq(pl.cur.profit, pl.cur.gross - pl.cur.dead - pl.cur.adj - pl.cur.expT + pl.cur.other, 'Lợi nhuận ròng = gộp − hàng chết − kiểm kho − chi phí + thu khác');
+  await go('bao-cao'); await p.click('text=📈 Lãi lỗ theo tháng');
+  ok(await p.isVisible('table.pl >> text=LỢI NHUẬN RÒNG') && (await p.$$('table.pl tr:first-child th')).length === 14, 'Bảng lãi lỗ hiện đủ 12 tháng + cả năm');
+  const sumOk = await db(() => { const { cols, tot } = plTable(PL.year); return Math.abs(cols.reduce((s, d) => s + d.profit, 0) - tot.profit) < 1; });
+  ok(sumOk, 'Cộng 12 tháng = cả năm');
+  const [dl] = await Promise.all([p.waitForEvent('download'), p.click('.mf >> text=Xuất Excel')]);
+  ok(/lai-lo-\d{4}\.csv/.test(dl.suggestedFilename()), 'Xuất Excel lãi lỗ');
+  await p.click('.mf >> text=Đóng');
+
   console.log('F11 Nhập hàng hóa từ file Excel (CSV)');
   await go('hang-hoa');
   const csv = '﻿Mã;Tên;Nhóm;ĐVT;Giá vốn;Giá bán;Giá sỉ;Tồn kho\nTOM02;Tôm sú sống;Tôm;kg;380000;500000;460000;15\n;"Bề bề; loại 1";Tôm;kg;200000;280000;;6\n';

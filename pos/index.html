@@ -113,6 +113,8 @@ table.t tr.click:hover td{background:#f5fafd}
 .mask{position:fixed;inset:0;background:#0007;display:flex;align-items:center;justify-content:center;z-index:50;padding:12px}
 .modal{background:#fff;border-radius:14px;width:100%;max-width:560px;max-height:92vh;display:flex;flex-direction:column}
 .modal.wide{max-width:860px}
+.modal.wide:has(table.pl){max-width:1240px}
+table.pl td,table.pl th{white-space:nowrap}
 .modal .mh{padding:14px 16px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px}
 .modal .mh h2{margin:0;flex:1}
 .modal .mb{padding:16px;overflow:auto}
@@ -1140,7 +1142,9 @@ function savePayDebt(id) {
 /* ============ SỔ QUỸ ============ */
 const SQ = { range: 'today', method: '' };
 function sqRange(k, f, t) { SQ.range = k; if (f != null) SQ.from = f; if (t != null) SQ.to = t; render(); }
-const CASH_CATS = { thu: ['Thu khác', 'Góp vốn'], chi: ['Tiền thuê mặt bằng', 'Lương nhân viên', 'Điện nước', 'Đá lạnh / vận chuyển', 'Chi phí khác'] };
+const CASH_CATS = { thu: ['Thu khác', 'Góp vốn'], chi: ['Tiền thuê mặt bằng', 'Lương nhân viên', 'Điện nước', 'Đá lạnh / vận chuyển', 'Bao bì, túi, hộp', 'Sửa chữa, thiết bị', 'Phí ngân hàng, phần mềm', 'Thuế, phí', 'Chi phí khác', 'Chủ rút tiền'] };
+// Không tính vào lãi lỗ: tiền vốn chủ góp vào / rút ra.
+const NOT_PL = ['Góp vốn', 'Chủ rút tiền'];
 VIEWS['so-quy'] = function () {
   const [a, b] = rangeOf(SQ.range, SQ.from, SQ.to);
   const all = DB.cash.filter(c => !SQ.method || c.method === SQ.method);
@@ -1156,7 +1160,7 @@ VIEWS['so-quy'] = function () {
   <div class="card stat"><div class="mut small">Tổng chi</div><div class="v" style="color:var(--bad)">${money(chi)}</div></div>
   <div class="card stat"><div class="mut small">Tồn quỹ cuối kỳ</div><div class="v">${money(before + thu - chi)}</div></div></div>
   <div class="tw"><table class="t"><tr><th>Mã phiếu</th><th>Thời gian</th><th>Loại</th><th class="hide-m">Nội dung</th><th class="hide-m">Hình thức</th><th class="right">Số tiền</th><th></th></tr>
-  ${list.map(c => `<tr><td>${c.code}</td><td>${dtStr(c.date)}</td><td>${esc(c.cat)}</td><td class="hide-m">${esc(c.note)}</td><td class="hide-m">${METHODS[c.method]}</td>
+  ${list.map(c => `<tr><td>${c.code}</td><td>${dtStr(c.date)}</td><td>${esc(c.cat)}</td><td class="hide-m">${esc(c.note)}${c.doc ? `<div class="small mut">CT: ${esc(c.doc)}</div>` : ''}</td><td class="hide-m">${METHODS[c.method]}</td>
     <td class="right" style="color:${c.type === 'thu' ? 'var(--ok)' : 'var(--bad)'};font-weight:600">${c.type === 'thu' ? '+' : '−'}${money(c.amount)}</td>
     <td>${c.manual ? `<button class="x" title="Xóa phiếu" onclick="delCash('${c.id}')">×</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">Chưa có phiếu thu/chi</td></tr>'}
   </table></div></div>`;
@@ -1164,14 +1168,21 @@ VIEWS['so-quy'] = function () {
 function cashForm(type) {
   modal(type === 'thu' ? 'Phiếu thu' : 'Phiếu chi', `
     <label class="f"><span>Loại ${type === 'thu' ? 'thu' : 'chi'}</span><input id="c-cat" class="in" list="dl-cc" value="${CASH_CATS[type][0]}"><datalist id="dl-cc">${CASH_CATS[type].map(c => `<option value="${c}">`).join('')}</datalist></label>
-    <label class="f"><span>Số tiền</span><input id="c-amt" class="in" inputmode="numeric" autofocus></label>
+    <div class="grid2"><label class="f"><span>Số tiền</span><input id="c-amt" class="in" inputmode="numeric" autofocus></label>
+    <label class="f"><span>Ngày</span><input id="c-date" class="in" type="date" value="${isoDay(Date.now())}" max="${isoDay(Date.now())}"></label></div>
     <label class="f"><span>Hình thức</span><select id="c-m" class="in">${Object.entries(METHODS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label>
-    <label class="f"><span>Nội dung</span><input id="c-note" class="in"></label>`,
+    <label class="f"><span>Nội dung</span><input id="c-note" class="in"></label>
+    ${type === 'chi' ? '<label class="f"><span>Số hóa đơn / chứng từ (nếu có)</span><input id="c-doc" class="in" placeholder="VD: HĐ 0001234, hợp đồng thuê…"></label>' : ''}
+    <p class="small mut">Ghi chi phí đúng loại để báo cáo lãi lỗ theo tháng chính xác. “Chủ rút tiền” và “Góp vốn” không tính vào lãi lỗ.</p>`,
     `<button class="btn" onclick="closeModal()">Hủy</button><button class="btn pri" onclick="saveCash('${type}')">Lưu</button>`);
 }
 function saveCash(type) {
   const amt = num($('#c-amt').value); if (amt <= 0) return alert('Nhập số tiền');
-  DB.cash.push({ id: uid(), code: nextCode(type === 'thu' ? 'TT' : 'PC'), date: Date.now(), type, amount: amt, method: $('#c-m').value, cat: $('#c-cat').value.trim() || 'Khác', note: $('#c-note').value, manual: true });
+  const dv = $('#c-date').value, today = isoDay(Date.now());
+  const date = !dv || dv === today ? Date.now() : +new Date(dv + 'T12:00');
+  if (date > Date.now() + 6e4) return alert('Không chọn ngày trong tương lai');
+  const doc = $('#c-doc') ? $('#c-doc').value.trim() : '';
+  DB.cash.push({ id: uid(), code: nextCode(type === 'thu' ? 'TT' : 'PC'), date, type, amount: amt, method: $('#c-m').value, cat: $('#c-cat').value.trim() || 'Khác', note: $('#c-note').value, doc, manual: true });
   save(); closeModal(); render(); toast('Đã lưu phiếu');
 }
 function delCash(id) { if (!confirmBox('Xóa phiếu này?')) return; DB.cash = DB.cash.filter(c => c.id !== id); save(); render(); }
@@ -1188,8 +1199,7 @@ VIEWS['bao-cao'] = function () {
   const rev = inv.reduce((s, i) => s + i.total, 0) - retTotal;
   const cogs = inv.reduce((s, i) => s + i.items.reduce((t, l) => t + l.qty * (l.cost || 0), 0), 0) - rets.reduce((s, r) => s + r.items.reduce((t, l) => t + l.qty * l.cost, 0), 0);
   const gross = rev - cogs;
-  const expense = DB.cash.filter(c => c.manual && c.type === 'chi' && c.date >= a && c.date < b).reduce((s, c) => s + c.amount, 0);
-  const loss = DB.checks.filter(c => c.date >= a && c.date < b && c.diff < 0).reduce((s, c) => s - c.value, 0);
+  const P = plData(a, b), expense = P.expT - P.other, loss = P.dead + P.adj;
   // theo ngày
   const days = {}; inv.forEach(i => { const k = isoDay(i.date); days[k] = (days[k] || 0) + i.total; });
   let start = inv.length ? Math.min(...inv.map(i => i.date)) : a; if (a > 0) start = a;
@@ -1200,12 +1210,12 @@ VIEWS['bao-cao'] = function () {
   rets.forEach(r => r.items.forEach(l => { const t = top[l.pid]; if (t) { t.qty -= l.qty; t.rev -= l.qty * l.price; t.profit -= l.qty * (l.price - l.cost); } }));
   const topL = Object.values(top).sort((x, y) => y.rev - x.rev).slice(0, 15);
   const custDebt = customers().reduce((s, c) => s + Math.max(0, c.debt || 0), 0), supDebt = suppliers().reduce((s, c) => s + Math.max(0, c.debt || 0), 0);
-  return `<div class="page"><div class="row" style="margin-bottom:14px"><h1 style="margin:0" class="sp">Báo cáo</h1><button class="btn pri" onclick="eodReport()">🧾 Báo cáo cuối ngày</button></div>${rangeChips(BC, 'bcRange')}
+  return `<div class="page"><div class="row" style="margin-bottom:14px"><h1 style="margin:0" class="sp">Báo cáo</h1><button class="btn pri" onclick="plReport()">📈 Lãi lỗ theo tháng</button><button class="btn pri" onclick="eodReport()">🧾 Báo cáo cuối ngày</button></div>${rangeChips(BC, 'bcRange')}
   <div class="stats">
     <div class="card stat"><div class="mut small">Doanh thu</div><div class="v">${money(rev)}</div><div class="small mut">${inv.length} hóa đơn${retTotal ? ' · trừ trả hàng ' + money(retTotal) : ''}</div></div>
     <div class="card stat"><div class="mut small">Giá vốn hàng bán</div><div class="v">${money(cogs)}</div></div>
     <div class="card stat"><div class="mut small">Lợi nhuận gộp</div><div class="v" style="color:var(--ok)">${money(gross)}</div><div class="small mut">${rev ? Math.round(gross / rev * 100) : 0}% doanh thu</div></div>
-    <div class="card stat"><div class="mut small">Chi phí + hao hụt</div><div class="v" style="color:var(--bad)">${money(expense + loss)}</div><div class="small mut">Chi ${money(expense)} · Hao hụt ${money(loss)}</div></div>
+    <div class="card stat"><div class="mut small">Chi phí + hao hụt</div><div class="v" style="color:var(--bad)">${money(expense + loss)}</div><div class="small mut">Chi ${money(P.expT)}${P.other ? ' · Thu khác ' + money(P.other) : ''} · Hàng chết/hao hụt ${money(loss)}</div></div>
     <div class="card stat"><div class="mut small">Lợi nhuận ròng (ước tính)</div><div class="v">${money(gross - expense - loss)}</div></div>
   </div>
   ${series.length > 1 ? `<div class="card" style="margin-bottom:14px"><h2>Doanh thu theo ngày</h2><div class="bars">${series.map(([d, v]) => `<div class="b" title="${dStr(d)}: ${money(v)}"><i style="height:${v / max * 100}%"></i><span>${dStr(d)}</span></div>`).join('')}</div></div>` : ''}
@@ -1215,8 +1225,63 @@ VIEWS['bao-cao'] = function () {
   <h2>Hàng bán chạy</h2>
   <div class="tw"><table class="t"><tr><th>Hàng</th><th class="right">SL bán</th><th class="right">Doanh thu</th><th class="right">Lợi nhuận</th></tr>
   ${topL.map(t => `<tr><td>${esc(t.name)}</td><td class="right">${qty(t.qty)} ${esc(t.unit)}</td><td class="right">${money(t.rev)}</td><td class="right">${money(t.profit)}</td></tr>`).join('') || '<tr><td colspan="4" class="empty">Chưa có dữ liệu bán hàng</td></tr>'}</table></div>
-  <p class="small mut">Lợi nhuận gộp = doanh thu − giá vốn lúc bán. Chi phí lấy từ các phiếu chi tự tạo trong Sổ quỹ (không tính tiền nhập hàng).</p></div>`;
+  <p class="small mut">Lợi nhuận gộp = doanh thu − giá vốn lúc bán. Chi phí lấy từ các phiếu chi tự tạo trong Sổ quỹ (không tính tiền nhập hàng, chủ rút tiền).</p></div>`;
 };
+
+/* ---- Lãi lỗ theo tháng ---- */
+// Số liệu lãi lỗ trong khoảng [a, b).
+function plData(a, b) {
+  const inr = x => x.date >= a && x.date < b;
+  const inv = DB.invoices.filter(i => i.status === 'done' && inr(i)), rets = (DB.returns || []).filter(inr);
+  const sales = inv.reduce((s, i) => s + i.sub, 0), disc = inv.reduce((s, i) => s + i.disc, 0), ret = rets.reduce((s, r) => s + r.total, 0);
+  const cogs = inv.reduce((s, i) => s + i.items.reduce((t, l) => t + l.qty * (l.cost || 0), 0), 0) - rets.reduce((s, r) => s + r.items.reduce((t, l) => t + l.qty * (l.cost || 0), 0), 0);
+  const chk = DB.checks.filter(inr);
+  const dead = chk.filter(c => c.kind === 'huy').reduce((s, c) => s - c.value, 0);
+  const adj = chk.filter(c => c.kind !== 'huy').reduce((s, c) => s - c.value, 0); // dương = hụt kho, âm = thừa kho
+  const man = DB.cash.filter(c => c.manual && inr(c) && !NOT_PL.includes(c.cat));
+  const exp = {}; man.filter(c => c.type === 'chi').forEach(c => { exp[c.cat] = (exp[c.cat] || 0) + c.amount; });
+  const other = man.filter(c => c.type === 'thu').reduce((s, c) => s + c.amount, 0);
+  const net = sales - disc - ret, gross = net - cogs, expT = Object.values(exp).reduce((s, v) => s + v, 0);
+  return { n: inv.length, sales, disc, ret, net, cogs, gross, dead, adj, exp, expT, other, profit: gross - dead - adj - expT + other };
+}
+const PL = { year: new Date().getFullYear() };
+function plTable(year) {
+  const cols = []; for (let m = 0; m < 12; m++) cols.push(plData(+new Date(year, m, 1), +new Date(year, m + 1, 1)));
+  const tot = plData(+new Date(year, 0, 1), +new Date(year + 1, 0, 1));
+  const cats = [...new Set([...CASH_CATS.chi.filter(c => !NOT_PL.includes(c)), ...Object.keys(tot.exp)])].filter(c => tot.exp[c]);
+  const rows = [
+    ['Doanh thu bán hàng', d => d.sales], ['Giảm giá', d => -d.disc], ['Trả hàng', d => -d.ret], ['DOANH THU THUẦN', d => d.net, 'b'],
+    ['Giá vốn hàng bán', d => -d.cogs], ['LỢI NHUẬN GỘP', d => d.gross, 'b'],
+    ['Hàng chết / xuất hủy', d => -d.dead], ['Chênh lệch kiểm kho', d => -d.adj],
+    ...cats.map(c => [c, d => -(d.exp[c] || 0)]), ['Tổng chi phí hoạt động', d => -d.expT, 's'],
+    ['Thu nhập khác', d => d.other], ['LỢI NHUẬN RÒNG', d => d.profit, 'B'], ['Tỷ suất lợi nhuận', d => d.net ? Math.round(d.profit / d.net * 1000) / 10 + '%' : '–', 'p'],
+  ];
+  return { cols, tot, rows };
+}
+function plReport(year) {
+  if (year) PL.year = +year;
+  const { cols, tot, rows } = plTable(PL.year);
+  const years = [...new Set([new Date().getFullYear(), ...DB.invoices.map(i => new Date(i.date).getFullYear())])].sort((a, b) => b - a);
+  const cell = (v, k) => k === 'p' ? v : v ? `<span style="color:${v < 0 ? 'var(--bad)' : 'inherit'}">${v < 0 ? '−' : ''}${money(Math.abs(v))}</span>` : '<span class="mut">–</span>';
+  const best = cols.map((d, i) => [i, d.profit]).filter(x => cols[x[0]].n).sort((a, b) => b[1] - a[1]);
+  modal('Báo cáo lãi lỗ theo tháng', `
+    <div class="row" style="margin-bottom:10px"><select class="in" style="width:auto" onchange="plReport(this.value)">${years.map(y => `<option ${y === PL.year ? 'selected' : ''}>${y}</option>`).join('')}</select>
+      <span class="sp"></span><span class="small mut">Kéo ngang để xem đủ 12 tháng</span></div>
+    <div class="stats"><div class="card stat"><div class="mut small">Doanh thu thuần ${PL.year}</div><div class="v">${money(tot.net)}</div></div>
+      <div class="card stat"><div class="mut small">Tổng chi phí + hàng chết</div><div class="v" style="color:var(--bad)">${money(tot.expT + tot.dead + Math.max(0, tot.adj))}</div></div>
+      <div class="card stat"><div class="mut small">Lợi nhuận ròng ${PL.year}</div><div class="v" style="color:${tot.profit < 0 ? 'var(--bad)' : 'var(--ok)'}">${tot.profit < 0 ? '−' : ''}${money(Math.abs(tot.profit))}</div></div>
+      ${best.length ? `<div class="card stat"><div class="mut small">Tháng lãi nhất / thấp nhất</div><div class="v" style="font-size:16px">T${best[0][0] + 1} · T${best[best.length - 1][0] + 1}</div></div>` : ''}</div>
+    <div class="tw" style="max-height:60vh"><table class="t pl"><tr><th style="position:sticky;left:0;background:#f8fafc;z-index:1">Khoản mục</th>${cols.map((_, i) => `<th class="right">T${i + 1}</th>`).join('')}<th class="right">Cả năm</th></tr>
+    ${rows.map(([l, f, k]) => `<tr style="${k === 'b' || k === 'B' ? 'font-weight:700;background:#f1f5f9' : ''}${k === 'B' ? ';font-size:15px' : ''}"><td style="position:sticky;left:0;background:${k === 'b' || k === 'B' ? '#f1f5f9' : '#fff'};white-space:nowrap">${esc(l)}</td>${cols.map(d => `<td class="right">${cell(f(d), k)}</td>`).join('')}<td class="right"><b>${cell(f(tot), k)}</b></td></tr>`).join('')}</table></div>
+    <p class="small mut">Giá vốn tính theo giá vốn bình quân lúc bán. Chi phí hoạt động lấy từ <b>phiếu chi trong Sổ quỹ</b>: ghi đúng loại (thuê mặt bằng, lương, điện nước…) và đúng ngày. Tiền nhập hàng đã nằm trong giá vốn; chủ rút tiền và góp vốn không tính.</p>`,
+    `<button class="btn" onclick="closeModal()">Đóng</button><button class="btn pri" onclick="exportPL()">Xuất Excel</button>`, { wide: true });
+}
+function exportPL() {
+  const { cols, tot, rows } = plTable(PL.year);
+  const cell = v => { const s = String(v ?? ''); return /[",\n;]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+  const out = [['Khoản mục', ...cols.map((_, i) => 'Tháng ' + (i + 1)), 'Cả năm'], ...rows.map(([l, f]) => [l, ...cols.map(f), f(tot)])];
+  download(`lai-lo-${PL.year}.csv`, '\ufeff' + out.map(r => r.map(cell).join(',')).join('\n'), 'text/csv;charset=utf-8');
+}
 
 function eodData(day) {
   const a = +new Date(day + 'T00:00'), b = a + 864e5; const inr = x => x.date >= a && x.date < b;
