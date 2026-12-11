@@ -4,6 +4,10 @@ Làm **một lần**, khoảng 10–15 phút. Sau đó mọi máy đăng nhập 
 hàng sẽ thấy chung hàng hóa, tồn kho, hóa đơn, công nợ, sổ quỹ. Không cần đồng
 bộ thì bỏ qua file này: phần mềm vẫn chạy bình thường trên từng máy.
 
+> **Cửa hàng Anh Khoa:** máy chủ `anh-khoa-pos` đã được cài sẵn trong phần mềm
+> (bước 1 và 4 không cần làm lại). Chỉ cần làm bước 2, 3 rồi bước 5 trên máy tính
+> đang có dữ liệu. Ô *Mã máy* để trống, phần mềm tự chọn.
+
 ## Bước 1. Tạo máy chủ Supabase (miễn phí)
 1. Vào **supabase.com** → *Start your project* → đăng nhập bằng Google hoặc GitHub.
 2. Bấm **New project**:

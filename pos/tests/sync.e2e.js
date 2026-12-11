@@ -67,7 +67,7 @@ const eq = (a, b, m) => ok(a === b || Math.abs(a - b) < 1e-6, `${m} (được ${
   }
   const go = (p, h) => p.evaluate(h => location.hash = h, h);
   async function connect(p, tag, signup) {
-    await go(p, 'cai-dat'); await p.fill('#sy-url', BASE); await p.fill('#sy-key', 'anon-key'); await p.fill('#sy-email', 'shop@anhkhoa.vn');
+    await go(p, 'cai-dat'); await p.evaluate(() => document.querySelector('#sy-adv').open = true); await p.fill('#sy-url', BASE); await p.fill('#sy-key', 'anon-key'); await p.fill('#sy-email', 'shop@anhkhoa.vn');
     await p.fill('#sy-pass', 'matkhau123'); await p.fill('#sy-tag', tag);
     await p.click(signup ? 'text=Tạo tài khoản cửa hàng mới' : 'text=Đăng nhập & kết nối'); await p.waitForTimeout(600);
   }
@@ -174,6 +174,14 @@ const eq = (a, b, m) => ok(a === b || Math.abs(a - b) < 1e-6, `${m} (được ${
   await B.click('tr.click >> nth=0'); ok(!(await B.isVisible('text=Hủy phiếu nhập')), 'Nhân viên không có nút Hủy phiếu nhập');
   await B.keyboard.press('Escape');
   ok(await A.evaluate(() => curUser().role) === 'chu', 'Máy A đang đăng nhập Chủ cửa hàng');
+
+  console.log('S08 Máy mới: máy chủ cài sẵn, tự chọn mã máy');
+  const C = await device('C');
+  ok(await C.evaluate(() => Sync._state().url === SYNC_DEFAULT.url && !!Sync._state().key), 'Máy mới có sẵn địa chỉ + khóa máy chủ cửa hàng');
+  await go(C, 'cai-dat'); ok(!(await C.isVisible('#sy-url')), 'Ô địa chỉ máy chủ được ẩn trong mục nâng cao');
+  await connect(C, '', false);
+  eq(await C.evaluate(() => Sync._state().tag), 'C', 'Để trống mã máy: tự chọn C (A, B đã dùng)');
+  ok(await C.evaluate(() => DB.products.some(p => p.name === 'Hàu sữa')), 'Máy C nhận đủ hàng hóa');
 
   ok(errs.length === 0, 'Không có lỗi JavaScript' + (errs.length ? ': ' + errs.join(' | ') : ''));
   console.log(`\nKết quả: ${pass} đạt, ${fail} lỗi`);

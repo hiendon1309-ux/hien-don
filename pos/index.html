@@ -1469,11 +1469,14 @@ function exportCSV(kind) {
    Máy chỉ gửi những dòng đã thay đổi, rồi tải về những dòng mới theo số thứ tự rev.
    Mất mạng vẫn bán bình thường; có mạng lại thì tự gửi phần còn thiếu. */
 const SYNC_KEY = 'akpos_sync';
+// Máy chủ đồng bộ của cửa hàng (khóa publishable được phép để công khai; dữ liệu vẫn khóa theo email + mật khẩu cửa hàng).
+const SYNC_DEFAULT = { url: 'https://whetxhmpmmqmanuwfpsc.supabase.co', key: 'sb_publishable_l_7xso0y86b_Gz3ZYYTxtA_GzR6Nel6' };
 const SYNC_KINDS = ['products', 'partners', 'invoices', 'purchases', 'cash', 'checks', 'returns', 'staff'];
 const DERIVED = { products: ['stock'], partners: ['debt'] };
 function devTag() { try { return (JSON.parse(STORE.getItem(SYNC_KEY)) || {}).tag || ''; } catch (e) { return ''; } }
 const Sync = (() => {
   let S = {}; try { S = JSON.parse(STORE.getItem(SYNC_KEY)) || {}; } catch (e) { }
+  if (!S.url) S.url = SYNC_DEFAULT.url; if (!S.key) S.key = SYNC_DEFAULT.key;
   let timer = null, busy = false, again = false, status = { state: 'idle', msg: '' };
   const persist = () => STORE.setItem(SYNC_KEY, JSON.stringify(S));
   const on = () => !!(S.url && S.key && S.refresh && S.uid);
@@ -1581,7 +1584,7 @@ const Sync = (() => {
   async function connect(signup) {
     const url = $('#sy-url').value.trim().replace(/\/+$/, ''), key = $('#sy-key').value.trim(), email = $('#sy-email').value.trim(), pass = $('#sy-pass').value, tag = $('#sy-tag').value.trim().toUpperCase();
     if (!/^https?:\/\//.test(url) || !key || !email || !pass) return alert('Điền đủ địa chỉ máy chủ, khóa, email và mật khẩu');
-    if (!/^[A-Z]{1,2}$/.test(tag)) return alert('Mã máy là 1–2 chữ cái (A, B, C…), mỗi máy một mã khác nhau');
+    if (tag && !/^[A-Z]{1,2}$/.test(tag)) return alert('Mã máy là 1–2 chữ cái (A, B, C…), mỗi máy một mã khác nhau. Để trống thì phần mềm tự chọn.');
     Object.assign(S, { url, key, email, tag, rev: 0, hashes: {} });
     try {
       if (signup) {
@@ -1590,6 +1593,7 @@ const Sync = (() => {
         setSession(j);
       } else setSession(await auth('token?grant_type=password', { email, password: pass }));
       const res = await api('/rest/v1/ak_records?select=id&limit=1'); const cloudHas = (await res.json()).length > 0;
+      if (!S.tag) S.tag = await freeTag();
       if (cloudHas) {
         const localHas = DB.invoices.length || DB.purchases.length || DB.partners.length;
         if (localHas && !confirmBox('Trên mạng đã có dữ liệu cửa hàng. Máy này sẽ dùng dữ liệu trên mạng, dữ liệu riêng của máy này sẽ được thay thế (một file sao lưu sẽ được tải xuống trước). Tiếp tục?')) { disconnect(true); return; }
@@ -1602,6 +1606,14 @@ const Sync = (() => {
       render(); toast(cloudHas ? 'Đã tải dữ liệu cửa hàng về máy' : 'Đã đưa dữ liệu máy này lên mạng');
     } catch (e) { alert('Không kết nối được: ' + (e.message || e)); S.refresh = ''; persist(); render(); }
   }
+  // Chọn mã máy chưa ai dùng (A, B, C…) dựa trên các máy đã từng gửi dữ liệu lên.
+  async function freeTag() {
+    const used = new Set();
+    try { const r = await api('/rest/v1/ak_records?select=device&device=neq.&order=rev.desc&limit=5000'); (await r.json()).forEach(x => x.device && used.add(x.device)); } catch (e) { }
+    for (const c of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') if (!used.has(c)) return c;
+    for (const a of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') for (const b of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') if (!used.has(a + b)) return a + b;
+    return 'Z';
+  }
   function disconnect(silent) {
     if (!silent && !confirmBox('Ngắt đồng bộ trên máy này? Dữ liệu vẫn còn trên máy và trên mạng.')) return;
     const keep = { url: S.url, key: S.key, email: S.email, tag: S.tag }; S = keep; persist(); status = { state: 'idle', msg: '' }; render();
@@ -1613,13 +1625,15 @@ const Sync = (() => {
       <p class="small" id="sync-status">${esc(status.msg || (S.last ? 'Đồng bộ lần cuối ' + dtStr(S.last) : ''))}</p>
       <p class="small mut">${n ? n + ' thay đổi đang chờ gửi.' : 'Không có thay đổi chờ gửi.'} Tự đồng bộ mỗi 15 giây khi có mạng.</p>
       <div class="row"><button class="btn pri" onclick="Sync.run()">Đồng bộ ngay</button><button class="btn bad" onclick="Sync.disconnect()">Ngắt kết nối máy này</button></div></div>`;
+    const baked = S.url === SYNC_DEFAULT.url && S.key === SYNC_DEFAULT.key;
     return `<div class="card" style="margin:20px 0 14px"><h2>Đồng bộ nhiều máy (iPad, điện thoại, máy tính)</h2>
-      <p class="small mut">Dùng máy chủ Supabase miễn phí. Làm theo file <b>HUONG-DAN-DONG-BO.md</b> để tạo máy chủ (khoảng 10 phút), rồi điền vào đây. Mỗi máy dùng chung email cửa hàng nhưng đặt <b>mã máy khác nhau</b>.</p>
+      <p class="small mut">Máy chủ của cửa hàng đã được cài sẵn. Chỉ cần nhập <b>email và mật khẩu tài khoản cửa hàng</b> (làm 1 lần trên mỗi máy). Sau đó mọi người đăng nhập bằng tên đăng nhập + mã PIN như bình thường.</p>
+      <details id="sy-adv"${baked ? '' : ' open'}><summary class="small mut" style="cursor:pointer">Máy chủ (nâng cao)</summary>
       <label class="f"><span>Địa chỉ máy chủ (Project URL)</span><input id="sy-url" class="in" placeholder="https://xxxx.supabase.co" value="${esc(S.url || '')}"></label>
-      <label class="f"><span>Khóa công khai (anon / publishable key)</span><input id="sy-key" class="in" value="${esc(S.key || '')}"></label>
-      <div class="grid2"><label class="f"><span>Email tài khoản cửa hàng</span><input id="sy-email" class="in" type="email" value="${esc(S.email || '')}"></label>
+      <label class="f"><span>Khóa công khai (anon / publishable key)</span><input id="sy-key" class="in" value="${esc(S.key || '')}"></label></details>
+      <div class="grid2"><label class="f"><span>Email tài khoản cửa hàng</span><input id="sy-email" class="in" type="email" autocomplete="username" value="${esc(S.email || '')}"></label>
       <label class="f"><span>Mật khẩu</span><input id="sy-pass" class="in" type="password" autocomplete="current-password"></label></div>
-      <label class="f"><span>Mã máy (A, B, C… mỗi máy một mã)</span><input id="sy-tag" class="in" style="max-width:120px" maxlength="2" value="${esc(S.tag || 'A')}"></label>
+      <label class="f"><span>Mã máy (để trống: phần mềm tự chọn A, B, C… không trùng máy khác)</span><input id="sy-tag" class="in" style="max-width:120px" maxlength="2" placeholder="Tự chọn" value="${esc(S.tag || '')}"></label>
       <div class="row"><button class="btn pri" onclick="Sync.connect(false)">Đăng nhập & kết nối</button><button class="btn" onclick="Sync.connect(true)">Tạo tài khoản cửa hàng mới</button></div></div>`;
   }
   setInterval(() => { if (on() && !document.hidden) run(); }, 15000);
