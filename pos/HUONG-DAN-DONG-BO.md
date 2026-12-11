@@ -79,3 +79,16 @@ trả hàng, nhập hàng, sổ quỹ, báo cáo, cài đặt.
 Mở phần mềm trên các máy khác cần một địa chỉ web (https). Cách miễn phí, dễ nhất:
 **Netlify Drop** (app.netlify.com/drop) → kéo thả cả thư mục `pos` vào → nhận
 được một địa chỉ web. Mở địa chỉ đó trên iPad → *Chia sẻ* → *Thêm vào MH chính*.
+
+## Nhiều cửa hàng
+Mỗi cửa hàng có dữ liệu riêng (hàng hóa, tồn kho, hóa đơn, sổ quỹ), **tên đăng nhập
++ 2 mã PIN riêng** và **email đồng bộ riêng**. Với Gmail có thể dùng thêm `+ch2`:
+`tenban+ch2@gmail.com` vẫn nhận thư ở hộp thư cũ nhưng là tài khoản đồng bộ khác.
+
+1. Máy của chủ: **Cài đặt → Các cửa hàng trên máy này → Thêm cửa hàng khác**.
+2. Chọn *Cửa hàng mới*, đặt tên đăng nhập (ví dụ `Anh Khoa CS2`) + PIN chủ + PIN nhân viên.
+3. Vào **Cài đặt → Đồng bộ**: email riêng của cửa hàng 2, bấm *Tạo tài khoản cửa hàng mới*.
+4. Máy ở cửa hàng 2: mở link, đăng nhập đồng bộ bằng email cửa hàng 2, rồi đăng nhập bằng tên + PIN cửa hàng 2.
+
+Ở màn hình đăng nhập, gõ tên đăng nhập cửa hàng nào thì vào cửa hàng đó. Chủ vào
+**Báo cáo** chọn từng cửa hàng hoặc **Gộp tất cả** (phần mềm tự tải số liệu mới của cửa hàng kia).

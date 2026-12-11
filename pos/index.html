@@ -197,13 +197,28 @@ table.pl td,table.pl th{white-space:nowrap}
 <script>
 'use strict';
 /* ============ DỮ LIỆU ============ */
-const KEY = 'akpos_v1';
 // Một số khung xem trước (trong ứng dụng chat, email…) chặn lưu trữ của trình duyệt.
 // Khi đó phần mềm vẫn chạy để xem thử, dữ liệu chỉ giữ tạm trong bộ nhớ.
 const STORE = (() => {
   try { const t = '__akpos_test'; window.localStorage.setItem(t, '1'); window.localStorage.removeItem(t); return window.localStorage; }
   catch (e) { const m = {}; return { mem: true, getItem: k => (k in m ? m[k] : null), setItem: (k, v) => { m[k] = String(v); }, removeItem: k => { delete m[k]; }, clear: () => { for (const k in m) delete m[k]; } }; }
 })();
+/* ---- Nhiều cửa hàng trên cùng một máy: mỗi cửa hàng một kho dữ liệu riêng ----
+   Cửa hàng đầu tiên giữ tên khóa cũ (akpos_v1) để máy đang dùng không phải chuyển dữ liệu. */
+const SHOPS_KEY = 'akpos_shops';
+function shopList() { try { const l = JSON.parse(STORE.getItem(SHOPS_KEY)); if (Array.isArray(l) && l.length) return l; } catch (e) { } return [{ id: '1' }]; }
+const shopSfx = id => id === '1' ? '' : '@' + id;
+const SS0 = k => { try { return sessionStorage.getItem(k); } catch (e) { return null; } };
+const SHOP = (() => { const l = shopList(), want = SS0('akpos_shop') || STORE.getItem('akpos_shop'); return l.some(x => x.id === want) ? want : l[0].id; })();
+try { sessionStorage.setItem('akpos_shop', SHOP); } catch (e) { } // tab này luôn ở đúng cửa hàng đã đăng nhập
+const KEY = 'akpos_v1' + shopSfx(SHOP);
+function shopDB(id) { if (id === SHOP) return DB; try { const d = JSON.parse(STORE.getItem('akpos_v1' + shopSfx(id))); if (d && d.v) return Object.assign(emptyDB(), d, { settings: Object.assign(emptyDB().settings, d.settings) }); } catch (e) { } return null; }
+function shopTouch() {
+  const l = shopList(); let e = l.find(x => x.id === SHOP); if (!e) { e = { id: SHOP }; l.push(e); }
+  const n = DB.settings.name, lg = DB.settings.login || '';
+  if (e.name !== n || e.login !== lg || !STORE.getItem(SHOPS_KEY)) { e.name = n; e.login = lg; STORE.setItem(SHOPS_KEY, JSON.stringify(l)); }
+}
+const shopName = id => { const e = shopList().find(x => x.id === id); return (e && (e.name || e.login)) || 'Cửa hàng'; };
 const UNITS_WEIGHT = ['kg', 'lạng', 'g'];
 const NAV = [
   ['ban-hang', '🛒', 'Bán hàng'],
@@ -307,7 +322,7 @@ migrate();
 catalogUpgrade();
 function save() {
   recompute();
-  try { STORE.setItem(KEY, JSON.stringify(DB)); if (window.Sync) Sync.schedule(); if (window.SNAP) SNAP.daily(); }
+  try { STORE.setItem(KEY, JSON.stringify(DB)); shopTouch(); if (window.Sync) Sync.schedule(); if (window.SNAP) SNAP.daily(); }
   catch (e) { if (!window._saveWarned) { window._saveWarned = true; alert('Không lưu được dữ liệu (bộ nhớ đầy?). Hãy sao lưu và xóa bớt dữ liệu cũ.'); } }
 }
 save();
@@ -413,14 +428,54 @@ function unlock() {
   if (!acct) { $('#w-err').textContent = 'Nhập tên đăng nhập'; return $('#w-acct').focus(); }
   const who = loginMatches(acct), okAcct = who.length > 0;
   const h = hashPin(pin), u = who.find(x => x.role === 'chu' && x.pin === h) || who.find(x => x.pin === h);
+  const rem = () => { if ($('#w-rem').checked) { STORE.setItem('akpos_acct', acct); STORE.removeItem('akpos_acct_off'); } else { STORE.removeItem('akpos_acct'); STORE.setItem('akpos_acct_off', '1'); } };
+  // Tên đăng nhập của cửa hàng khác trên máy này: kiểm tra PIN trong kho của cửa hàng đó rồi chuyển sang.
+  const other = !okAcct && shopList().find(x => x.id !== SHOP && acctKey(x.login || x.name) === acctKey(acct));
+  if (other) {
+    const d = shopDB(other.id), st = d ? (d.staff || []).filter(x => x.active !== false) : [];
+    const u2 = st.find(x => x.role === 'chu' && x.pin === h) || st.find(x => x.pin === h);
+    if (u2) { LOGIN.fails = 0; rem(); shopSwitch(other.id, u2.id); return; }
+    if (++LOGIN.fails >= 5) { LOGIN.fails = 0; LOGIN.until = Date.now() + 30000; }
+    return err(pin ? 'Mã PIN không đúng. Hãy bấm lại mã PIN.' : 'Nhập mã PIN');
+  }
   if (!u) {
     if (++LOGIN.fails >= 5) { LOGIN.fails = 0; LOGIN.until = Date.now() + 30000; }
     if (!okAcct) { $('#w-err').textContent = 'Tên đăng nhập không đúng. Đây là tên đăng nhập của cửa hàng (chủ và nhân viên dùng chung). Gõ không dấu cũng được.'; $('#w-acct').select(); return; }
     return err(pin ? 'Mã PIN không đúng. Hãy bấm lại mã PIN.' : 'Nhập mã PIN');
   }
-  LOGIN.fails = 0;
-  if ($('#w-rem').checked) { STORE.setItem('akpos_acct', acct); STORE.removeItem('akpos_acct_off'); } else { STORE.removeItem('akpos_acct'); STORE.setItem('akpos_acct_off', '1'); }
+  LOGIN.fails = 0; rem();
   SESS.setItem('akpos_user', u.id); $('#lock').remove(); render(); toast('Xin chào ' + u.name);
+}
+function shopSwitch(id, user) {
+  try { sessionStorage.setItem('akpos_shop', id); } catch (e) { }
+  STORE.setItem('akpos_shop', id);
+  if (user) SESS.setItem('akpos_user', user); else SESS.removeItem('akpos_user');
+  location.reload();
+}
+// Login trùng với cửa hàng khác trên máy này?
+const loginTaken = login => shopList().some(x => x.id !== SHOP && acctKey(x.login || x.name) === acctKey(login));
+function shopAdd() {
+  if (!confirmBox('Thêm một cửa hàng khác vào máy này? Cửa hàng mới có hàng hóa, tồn kho, hóa đơn, sổ quỹ riêng và tên đăng nhập + mã PIN riêng.')) return;
+  shopTouch(); const l = shopList(); const id = 's' + Date.now().toString(36);
+  l.push({ id, name: '' }); STORE.setItem(SHOPS_KEY, JSON.stringify(l)); shopSwitch(id);
+}
+function shopGo(id) { const e = shopList().find(x => x.id === id); if (e) STORE.setItem('akpos_acct', e.login || e.name || ''); logout(); }
+function shopForget(id, silent) {
+  if (id === SHOP && !silent) return;
+  if (!silent && !confirmBox(`Gỡ cửa hàng “${shopName(id)}” khỏi máy này? Dữ liệu trên máy này của cửa hàng đó sẽ bị xóa (dữ liệu đã đồng bộ lên mạng vẫn còn, kết nối lại là tải về).`)) return;
+  STORE.removeItem('akpos_v1' + shopSfx(id)); STORE.removeItem('akpos_sync' + shopSfx(id));
+  try { indexedDB.deleteDatabase('akpos_snap' + shopSfx(id)); } catch (e) { }
+  STORE.setItem(SHOPS_KEY, JSON.stringify(shopList().filter(x => x.id !== id)));
+  if (!silent) { render(); toast('Đã gỡ cửa hàng khỏi máy này'); }
+}
+// Hủy việc thêm cửa hàng mới (chưa cài đặt gì) và quay lại cửa hàng trước.
+function shopCancelNew() { const back = shopList().find(x => x.id !== SHOP); if (!back) return; shopForget(SHOP, true); STORE.setItem('akpos_shop', back.id); shopSwitch(back.id); }
+function shopsCard() {
+  const l = shopList(); if (!isOwner()) return '';
+  return `<div class="card" style="margin:20px 0 14px"><h2>Các cửa hàng trên máy này</h2>
+    <p class="small mut">Mỗi cửa hàng có dữ liệu riêng (hàng hóa, tồn kho, hóa đơn, sổ quỹ), tên đăng nhập + 2 mã PIN riêng và <b>email đồng bộ riêng</b>. Ở màn hình đăng nhập, gõ tên đăng nhập của cửa hàng nào thì vào cửa hàng đó. Chủ xem báo cáo gộp ở mục <b>Báo cáo</b>.</p>
+    ${l.length > 1 ? `<div class="tw"><table class="t"><tr><th>Cửa hàng</th><th>Tên đăng nhập</th><th></th></tr>${l.map(x => `<tr><td>${esc(x.name || '(chưa đặt tên)')}</td><td>${esc(x.login || x.name || '')}</td><td class="right">${x.id === SHOP ? '<span class="tag">Đang dùng</span>' : `<button class="btn sm" onclick="shopGo('${x.id}')">Chuyển sang</button> <button class="btn sm bad" onclick="shopForget('${x.id}')">Gỡ khỏi máy</button>`}</td></tr>`).join('')}</table></div>` : ''}
+    <button class="btn" onclick="shopAdd()">➕ Thêm cửa hàng khác vào máy này</button></div>`;
 }
 function logout() { SESS.removeItem('akpos_user'); closeModal(); lockScreen(); }
 function checkLock() {
@@ -436,25 +491,29 @@ function setupScreen() {
   $('#main').innerHTML = ''; $('#nav').innerHTML = '';
   if (el.dataset.mode === 'setup') return; el.dataset.mode = 'setup';
   const pinIn = id => `<input id="${id}" class="in" inputmode="numeric" maxlength="6" autocomplete="off" style="-webkit-text-security:disc;font-size:20px;letter-spacing:6px;text-align:center">`;
-  el.innerHTML = `<div class="modal" style="max-width:480px;margin:20px auto"><div class="mh"><h2>Máy này chưa có tài khoản đăng nhập</h2></div><div class="mb">
-    <p class="small mut">Máy mới, hoặc app mở từ biểu tượng trên màn hình chính (iPhone/iPad lưu dữ liệu riêng với Safari), sẽ chưa có dữ liệu cửa hàng. Chọn một cách:</p>
+  const others = shopList().filter(x => x.id !== SHOP && (x.login || x.name));
+  el.innerHTML = `<div class="modal" style="max-width:480px;margin:20px auto"><div class="mh"><h2>${others.length ? 'Thêm cửa hàng mới vào máy này' : 'Máy này chưa có tài khoản đăng nhập'}</h2></div><div class="mb">
+    ${others.length ? `<p class="small">Máy này đang có: <b>${others.map(x => esc(x.name || x.login)).join(', ')}</b>. Cửa hàng mới dùng dữ liệu riêng, tên đăng nhập riêng và <b>email đồng bộ riêng</b> (ví dụ thêm <b>+ch2</b> vào email Gmail: <i>tenban+ch2@gmail.com</i>).</p>
+    <button class="btn" style="margin-bottom:10px" onclick="shopCancelNew()">← Hủy, quay lại cửa hàng cũ</button>` : `<p class="small mut">Máy mới, hoặc app mở từ biểu tượng trên màn hình chính (iPhone/iPad lưu dữ liệu riêng với Safari), sẽ chưa có dữ liệu cửa hàng. Chọn một cách:</p>`}
     <details open style="margin-bottom:10px"><summary><b>1. Cửa hàng đã dùng ở máy khác: kết nối Đồng bộ</b> (khuyên dùng)</summary>
       <div style="margin-top:8px">${window.Sync ? Sync.settingsCard() : ''}</div></details>
     <details style="margin-bottom:10px"><summary><b>2. Khôi phục từ file sao lưu</b></summary>
       <label class="btn" style="margin-top:8px">⬆ Chọn file sao lưu<input type="file" accept=".json,application/json" style="display:none" onchange="restore(this.files[0])"></label></details>
     <details><summary><b>3. Cửa hàng mới: tạo tài khoản đăng nhập</b></summary>
-      <div style="margin-top:8px"><label class="f"><span>Tên đăng nhập của cửa hàng</span><input id="su-login" class="in" value="${esc(DB.settings.name)}" autocomplete="off"></label>
+      <div style="margin-top:8px"><label class="f"><span>Tên đăng nhập của cửa hàng</span><input id="su-login" class="in" value="${others.length ? '' : esc(DB.settings.name)}" placeholder="Ví dụ: Anh Khoa CS2" autocomplete="off"></label>
       <div class="grid2"><label class="f"><span>Mã PIN chủ (6 số)</span>${pinIn('su-pin-chu')}</label><label class="f"><span>Mã PIN nhân viên (6 số, có thể để sau)</span>${pinIn('su-pin-nv')}</label></div>
       <button class="btn pri big" style="width:100%" onclick="setupSave()">Tạo và vào phần mềm</button></div></details>
   </div></div>`;
 }
+const hasOtherShops = () => shopList().some(x => x.id !== SHOP && (x.login || x.name));
 function setupSave() {
   const login = $('#su-login').value.trim(), po = $('#su-pin-chu').value.replace(/\s/g, ''), pn = $('#su-pin-nv').value.replace(/\s/g, '');
   if (!login) return alert('Nhập tên đăng nhập');
+  if (loginTaken(login)) return alert('Tên đăng nhập này đang dùng cho cửa hàng khác trên máy này. Hãy đặt tên khác.');
   if (!/^\d{6}$/.test(po)) return alert('Mã PIN chủ phải gồm đúng 6 chữ số');
   if (pn && !/^\d{6}$/.test(pn)) return alert('Mã PIN nhân viên phải gồm đúng 6 chữ số');
   if (pn && pn === po) return alert('Mã PIN chủ và mã PIN nhân viên phải khác nhau');
-  DB.settings.login = login;
+  DB.settings.login = login; if (hasOtherShops()) DB.settings.name = login;
   DB.staff = (DB.staff || []).filter(x => x.id !== 'chu' && x.id !== 'nv');
   DB.staff.push({ id: 'chu', name: 'Chủ cửa hàng', role: 'chu', pin: hashPin(po), active: true });
   if (pn) DB.staff.push({ id: 'nv', name: 'Nhân viên', role: 'nv', pin: hashPin(pn), active: true });
@@ -464,6 +523,7 @@ function saveLogin() {
   const login = $('#s-login').value.trim(), po = $('#s-pin-chu').value.replace(/\s/g, ''), pn = $('#s-pin-nv').value.replace(/\s/g, '');
   const own = ownerAcct(), st = staffAcct();
   if (!login) return alert('Nhập tên đăng nhập');
+  if (loginTaken(login)) return alert('Tên đăng nhập này đang dùng cho cửa hàng khác trên máy này. Hãy đặt tên khác.');
   if (!own && !po) return alert('Đặt mã PIN của chủ (6 số)');
   for (const [p, who] of [[po, 'chủ'], [pn, 'nhân viên']]) if (p && !/^\d{6}$/.test(p)) return alert(`Mã PIN ${who} phải gồm đúng 6 chữ số`);
   const hO = po ? hashPin(po) : own && own.pin, hN = pn ? hashPin(pn) : st && st.pin;
@@ -1212,9 +1272,30 @@ function saveCash(type) {
 function delCash(id) { if (!confirmBox('Xóa phiếu này?')) return; DB.cash = DB.cash.filter(c => c.id !== id); save(); render(); }
 
 /* ============ BÁO CÁO ============ */
-const BC = { range: '7d' };
+const BC = { range: '7d', shop: SHOP };
+// Phạm vi báo cáo: cửa hàng đang dùng, một cửa hàng khác trên máy, hoặc gộp tất cả.
+function scopeIds() { const l = shopList().map(x => x.id); if (!isOwner() || l.length < 2 || !BC.shop) return [SHOP]; return BC.shop === 'all' ? l : l.includes(BC.shop) ? [BC.shop] : [SHOP]; }
+function scopeDB() {
+  const dbs = scopeIds().map(shopDB).filter(Boolean); if (dbs.length === 1) return dbs[0];
+  const m = { ...DB }; ['products', 'partners', 'invoices', 'purchases', 'cash', 'checks', 'returns'].forEach(k => m[k] = dbs.flatMap(d => d[k] || [])); return m;
+}
+function inScope(fn) { const keep = DB; DB = scopeDB(); try { return fn(); } finally { DB = keep; } }
+const scopeLabel = () => { const ids = scopeIds(); return ids.length > 1 ? 'Gộp ' + ids.length + ' cửa hàng' : shopName(ids[0]); };
+function shopChips() {
+  const l = shopList(); if (!isOwner() || l.length < 2) return '';
+  const fresh = l.filter(x => x.id !== SHOP).map(x => { let t = {}; try { t = JSON.parse(STORE.getItem('akpos_sync' + shopSfx(x.id))) || {}; } catch (e) { } return `${esc(shopName(x.id))}: ${t.refresh ? (t.last ? 'cập nhật ' + dtStr(t.last) : 'chưa cập nhật') : 'chưa bật đồng bộ, số liệu theo lần dùng gần nhất trên máy này'}`; }).join(' · ');
+  return `<div class="row" style="margin-bottom:6px"><span class="small mut">Cửa hàng:</span><div class="chips">${l.map(x => `<button class="chip ${BC.shop === x.id ? 'on' : ''}" onclick="bcShop('${x.id}')">${esc(shopName(x.id))}</button>`).join('')}<button class="chip ${BC.shop === 'all' ? 'on' : ''}" onclick="bcShop('all')">Gộp tất cả</button></div></div>
+  <p class="small mut" style="margin:0 0 10px">${fresh}</p>`;
+}
+async function bcShop(k) {
+  BC.shop = k; render();
+  const ids = scopeIds().filter(id => id !== SHOP); if (!ids.length || !window.Sync) return;
+  let got = 0; for (const id of ids) { try { got += await Sync.pullOther(id); } catch (e) { toast('Chưa cập nhật được ' + shopName(id) + ': ' + (e.message || e)); } }
+  if (route() === 'bao-cao' && !$('#modal-root').innerHTML) render();
+}
 function bcRange(k, f, t) { BC.range = k; if (f != null) BC.from = f; if (t != null) BC.to = t; render(); }
-VIEWS['bao-cao'] = function () {
+VIEWS['bao-cao'] = () => inScope(bcView);
+function bcView() {
   const [a, b0] = rangeOf(BC.range, BC.from, BC.to);
   const b = Math.min(b0, Date.now() + 1);
   const inv = DB.invoices.filter(i => i.status === 'done' && i.date >= a && i.date < b);
@@ -1234,7 +1315,7 @@ VIEWS['bao-cao'] = function () {
   rets.forEach(r => r.items.forEach(l => { const t = top[l.pid]; if (t) { t.qty -= l.qty; t.rev -= l.qty * l.price; t.profit -= l.qty * (l.price - l.cost); } }));
   const topL = Object.values(top).sort((x, y) => y.rev - x.rev).slice(0, 15);
   const custDebt = customers().reduce((s, c) => s + Math.max(0, c.debt || 0), 0), supDebt = suppliers().reduce((s, c) => s + Math.max(0, c.debt || 0), 0);
-  return `<div class="page"><div class="row" style="margin-bottom:14px"><h1 style="margin:0" class="sp">Báo cáo</h1><button class="btn pri" onclick="plReport()">📈 Lãi lỗ theo tháng</button><button class="btn pri" onclick="eodReport()">🧾 Báo cáo cuối ngày</button></div>${rangeChips(BC, 'bcRange')}
+  return `<div class="page"><div class="row" style="margin-bottom:14px"><h1 style="margin:0" class="sp">Báo cáo${scopeIds().length > 1 || scopeIds()[0] !== SHOP ? ' · ' + esc(scopeLabel()) : ''}</h1><button class="btn pri" onclick="plReport()">📈 Lãi lỗ theo tháng</button><button class="btn pri" onclick="eodReport()">🧾 Báo cáo cuối ngày</button></div>${shopChips()}${rangeChips(BC, 'bcRange')}
   <div class="stats">
     <div class="card stat"><div class="mut small">Doanh thu</div><div class="v">${money(rev)}</div><div class="small mut">${inv.length} hóa đơn${retTotal ? ' · trừ trả hàng ' + money(retTotal) : ''}</div></div>
     <div class="card stat"><div class="mut small">Giá vốn hàng bán</div><div class="v">${money(cogs)}</div></div>
@@ -1250,7 +1331,7 @@ VIEWS['bao-cao'] = function () {
   <div class="tw"><table class="t"><tr><th>Hàng</th><th class="right">SL bán</th><th class="right">Doanh thu</th><th class="right">Lợi nhuận</th></tr>
   ${topL.map(t => `<tr><td>${esc(t.name)}</td><td class="right">${qty(t.qty)} ${esc(t.unit)}</td><td class="right">${money(t.rev)}</td><td class="right">${money(t.profit)}</td></tr>`).join('') || '<tr><td colspan="4" class="empty">Chưa có dữ liệu bán hàng</td></tr>'}</table></div>
   <p class="small mut">Lợi nhuận gộp = doanh thu − giá vốn lúc bán. Chi phí lấy từ các phiếu chi tự tạo trong Sổ quỹ (không tính tiền nhập hàng, chủ rút tiền).</p></div>`;
-};
+}
 
 /* ---- Lãi lỗ theo tháng ---- */
 // Số liệu lãi lỗ trong khoảng [a, b).
@@ -1282,13 +1363,14 @@ function plTable(year) {
   ];
   return { cols, tot, rows };
 }
-function plReport(year) {
+function plReport(year) { return inScope(() => plReport0(year)); }
+function plReport0(year) {
   if (year) PL.year = +year;
   const { cols, tot, rows } = plTable(PL.year);
   const years = [...new Set([new Date().getFullYear(), ...DB.invoices.map(i => new Date(i.date).getFullYear())])].sort((a, b) => b - a);
   const cell = (v, k) => k === 'p' ? v : v ? `<span style="color:${v < 0 ? 'var(--bad)' : 'inherit'}">${v < 0 ? '−' : ''}${money(Math.abs(v))}</span>` : '<span class="mut">–</span>';
   const best = cols.map((d, i) => [i, d.profit]).filter(x => cols[x[0]].n).sort((a, b) => b[1] - a[1]);
-  modal('Báo cáo lãi lỗ theo tháng', `
+  modal('Báo cáo lãi lỗ theo tháng' + (shopList().length > 1 ? ' · ' + scopeLabel() : ''), `
     <div class="row" style="margin-bottom:10px"><select class="in" style="width:auto" onchange="plReport(this.value)">${years.map(y => `<option ${y === PL.year ? 'selected' : ''}>${y}</option>`).join('')}</select>
       <span class="sp"></span><span class="small mut">Kéo ngang để xem đủ 12 tháng</span></div>
     <div class="stats"><div class="card stat"><div class="mut small">Doanh thu thuần ${PL.year}</div><div class="v">${money(tot.net)}</div></div>
@@ -1300,11 +1382,12 @@ function plReport(year) {
     <p class="small mut">Giá vốn tính theo giá vốn bình quân lúc bán. Chi phí hoạt động lấy từ <b>phiếu chi trong Sổ quỹ</b>: ghi đúng loại (thuê mặt bằng, lương, điện nước…) và đúng ngày. Tiền nhập hàng đã nằm trong giá vốn; chủ rút tiền và góp vốn không tính.</p>`,
     `<button class="btn" onclick="closeModal()">Đóng</button><button class="btn pri" onclick="exportPL()">Xuất Excel</button>`, { wide: true });
 }
-function exportPL() {
+function exportPL() { return inScope(exportPL0); }
+function exportPL0() {
   const { cols, tot, rows } = plTable(PL.year);
   const cell = v => { const s = String(v ?? ''); return /[",\n;]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
   const out = [['Khoản mục', ...cols.map((_, i) => 'Tháng ' + (i + 1)), 'Cả năm'], ...rows.map(([l, f]) => [l, ...cols.map(f), f(tot)])];
-  download(`lai-lo-${PL.year}.csv`, '\ufeff' + out.map(r => r.map(cell).join(',')).join('\n'), 'text/csv;charset=utf-8');
+  download(`lai-lo-${PL.year}${shopList().length > 1 ? '-' + acctKey(scopeLabel()) : ''}.csv`, '\ufeff' + out.map(r => r.map(cell).join(',')).join('\n'), 'text/csv;charset=utf-8');
 }
 
 function eodData(day) {
@@ -1331,12 +1414,14 @@ function eodHTML(d, forPrint) {
     <h3 style="margin:10px 0 4px;font-size:14px">Hàng đã bán</h3>
     <table ${cls}>${d.items.map(t => L(esc(t.name) + ' – ' + qty(t.qty) + ' ' + esc(t.unit), money(t.rev))).join('') || L('Chưa bán hàng', '')}</table>`;
 }
-function eodReport(day) {
+function eodReport(day) { return inScope(() => eodReport0(day)); }
+function eodReport0(day) {
   day = day || isoDay(Date.now()); const d = eodData(day);
   modal('Báo cáo cuối ngày', `<input type="date" class="in" style="width:auto;margin-bottom:12px" value="${day}" onchange="eodReport(this.value)">${eodHTML(d)}`,
     `<button class="btn" onclick="closeModal()">Đóng</button><button class="btn pri" onclick="printEOD('${day}')">In báo cáo</button>`);
 }
-function printEOD(day) {
+function printEOD(day) { return inScope(() => printEOD0(day)); }
+function printEOD0(day) {
   const d = eodData(day); const s = DB.settings; const w = s.paper == 58 ? '54mm' : s.paper == 'A5' ? '140mm' : '76mm';
   $('#print').innerHTML = `<div class="rc" style="width:${w}"><div class="c"><h3>${esc(s.name)}</h3><b>BÁO CÁO CUỐI NGÀY</b><div>Ngày ${day.split('-').reverse().join('/')}</div><div>In lúc ${dtStr(Date.now())}</div></div><hr>${eodHTML(d, true)}</div>`;
   setTimeout(() => window.print(), 100);
@@ -1365,6 +1450,7 @@ VIEWS['cai-dat'] = function () {
     <div class="row"><button class="btn pri" onclick="saveLogin()">Lưu tài khoản đăng nhập</button>${staffAcct() ? '<button class="btn" onclick="delStaffPin()">Tắt đăng nhập nhân viên</button>' : ''}</div>
     <p class="small mut">Nhân viên: bán hàng, xem hóa đơn, khách hàng, thu nợ, nhập hàng, báo hàng chết. Không xem lợi nhuận, không sửa giá trong đơn, không hủy hóa đơn/phiếu nhập hay trả hàng, không vào sổ quỹ, báo cáo, cài đặt. Máy khác muốn đăng nhập được phải bật <b>Đồng bộ</b> cùng tài khoản cửa hàng.</p></div>
   ${window.Sync ? Sync.settingsCard() : ''}
+  ${shopsCard()}
   <div class="card" style="margin:20px 0 14px"><h2>Sao lưu dữ liệu</h2>
     <p class="small mut">Dữ liệu đang lưu trên thiết bị này. Hãy tải file sao lưu thường xuyên (ví dụ cuối mỗi ngày) và cất vào Google Drive / Zalo. Dùng file này để chuyển dữ liệu sang máy khác.</p>
     <div class="row"><button class="btn pri" onclick="backup()">⬇ Tải file sao lưu</button>
@@ -1392,7 +1478,7 @@ function backup() { DB.lastBackup = Date.now(); save(); download(`saoluu-${isoDa
 const SNAP = (() => {
   const KEEP = 7; let dbp = null, last = '';
   const open = () => dbp || (dbp = new Promise((ok, no) => {
-    try { const r = indexedDB.open('akpos_snap', 1); r.onupgradeneeded = () => r.result.createObjectStore('snaps', { keyPath: 'day' }); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); }
+    try { const r = indexedDB.open('akpos_snap' + shopSfx(SHOP), 1); r.onupgradeneeded = () => r.result.createObjectStore('snaps', { keyPath: 'day' }); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); }
     catch (e) { no(e); }
   }));
   const tx = (mode, fn) => open().then(db => new Promise((ok, no) => { const t = db.transaction('snaps', mode); const st = t.objectStore('snaps'); const out = fn(st); t.oncomplete = () => ok(out && out.result); t.onerror = () => no(t.error); }));
@@ -1468,7 +1554,7 @@ function exportCSV(kind) {
    Mỗi chứng từ / hàng hóa / khách… là một dòng trong bảng ak_records.
    Máy chỉ gửi những dòng đã thay đổi, rồi tải về những dòng mới theo số thứ tự rev.
    Mất mạng vẫn bán bình thường; có mạng lại thì tự gửi phần còn thiếu. */
-const SYNC_KEY = 'akpos_sync';
+const SYNC_KEY = 'akpos_sync' + shopSfx(SHOP);
 // Máy chủ đồng bộ của cửa hàng (khóa publishable được phép để công khai; dữ liệu vẫn khóa theo email + mật khẩu cửa hàng).
 const SYNC_DEFAULT = { url: 'https://whetxhmpmmqmanuwfpsc.supabase.co', key: 'sb_publishable_l_7xso0y86b_Gz3ZYYTxtA_GzR6Nel6' };
 const SYNC_KINDS = ['products', 'partners', 'invoices', 'purchases', 'cash', 'checks', 'returns', 'staff'];
@@ -1484,15 +1570,15 @@ const Sync = (() => {
   const fnv = str => { let h = 0x811c9dc5; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h.toString(36) + str.length.toString(36); };
   const strip = (kind, r) => { const c = { ...r }; (DERIVED[kind] || []).forEach(k => delete c[k]); return c; };
   const settingsData = () => { const c = { ...DB.settings }; return c; };
-  function localRecords() {
+  function localRecords(db = DB) {
     const out = {};
-    SYNC_KINDS.forEach(k => (DB[k] || []).forEach(r => { out[k + '/' + r.id] = { kind: k, id: r.id, data: strip(k, r) }; }));
-    out['settings/main'] = { kind: 'settings', id: 'main', data: settingsData() };
+    SYNC_KINDS.forEach(k => (db[k] || []).forEach(r => { out[k + '/' + r.id] = { kind: k, id: r.id, data: strip(k, r) }; }));
+    out['settings/main'] = { kind: 'settings', id: 'main', data: { ...db.settings } };
     return out;
   }
-  function pending() {
-    if (!on()) return [];
-    const loc = localRecords(), H = S.hashes || {}, out = [];
+  function pending() { return on() ? pendingOf(DB, S) : []; }
+  function pendingOf(db, st) {
+    const loc = localRecords(db), H = st.hashes || {}, out = [];
     for (const key in loc) { const h = fnv(stable(loc[key].data)); if (H[key] !== h) out.push({ ...loc[key], h, key }); }
     for (const key in H) if (!loc[key] && H[key] !== 'x') { const [kind, ...rest] = key.split('/'); out.push({ kind, id: rest.join('/'), data: null, deleted: true, h: 'x', key }); }
     return out;
@@ -1515,38 +1601,66 @@ const Sync = (() => {
     const j = await auth('token?grant_type=refresh_token', { refresh_token: S.refresh }).catch(e => { if (/invalid|expired|not found/i.test(e.message)) { S.refresh = ''; persist(); } throw e; });
     setSession(j);
   }
-  function apply(rows) {
-    const H = S.hashes || (S.hashes = {}); const mine = pendingKeys(); let changed = 0; const tag = S.tag;
+  function apply(rows, db = DB, st = S, mine = pendingKeys()) {
+    const H = st.hashes || (st.hashes = {}); let changed = 0; const tag = st.tag;
     for (const r of rows) {
       const key = r.kind + '/' + r.id;
       if (mine.has(key)) continue; // máy này đang có sửa đổi chưa gửi: giữ bản của máy, lát nữa gửi lên
       if (!r.deleted && r.data && H[key] === fnv(stable(r.data))) continue; // đã có đúng bản này
-      if (r.kind === 'settings') { if (r.data) { Object.assign(DB.settings, r.data); H[key] = fnv(stable(settingsData())); changed++; } continue; }
+      if (r.kind === 'settings') { if (r.data) { Object.assign(db.settings, r.data); H[key] = fnv(stable({ ...db.settings })); changed++; } continue; }
       if (!SYNC_KINDS.includes(r.kind)) continue;
-      const arr = DB[r.kind] || (DB[r.kind] = []); const i = arr.findIndex(x => x.id === r.id);
+      const arr = db[r.kind] || (db[r.kind] = []); const i = arr.findIndex(x => x.id === r.id);
       if (r.deleted) { if (i >= 0) { arr.splice(i, 1); changed++; } H[key] = 'x'; continue; }
       if (i >= 0) arr[i] = { ...arr[i], ...r.data }; else arr.push(r.data);
       const rec = arr[i >= 0 ? i : arr.length - 1];
       H[key] = fnv(stable(strip(r.kind, rec))); changed++;
       const m = tag && String(rec.code || '').match(new RegExp('^([A-Z]+)' + tag + '(\\d{6})$'));
-      if (m) DB.seq[m[1]] = Math.max(DB.seq[m[1]] || 0, +m[2]);
+      if (m) db.seq[m[1]] = Math.max(db.seq[m[1]] || 0, +m[2]);
     }
     return changed;
   }
   let _pk = null; const pendingKeys = () => _pk || new Set();
-  async function pull() {
+  async function pull() { return pullInto(DB, S, api, pendingKeys(), persist); }
+  async function pullInto(db, st, get, mine, keep) {
     let total = 0;
     for (; ;) {
-      const res = await api(`/rest/v1/ak_records?select=kind,id,data,deleted,rev,updated_at&rev=gt.${S.rev || 0}&order=rev.asc&limit=1000`);
+      const res = await get(`/rest/v1/ak_records?select=kind,id,data,deleted,rev,updated_at&rev=gt.${st.rev || 0}&order=rev.asc&limit=1000`);
       const rows = await res.json(); if (!rows.length) break;
       const now = Date.parse(res.headers.get('date') || '') || Date.now();
-      total += apply(rows);
+      total += apply(rows, db, st, mine);
       // Chỉ tiến con trỏ qua các dòng đã cũ hơn 10 giây để không bỏ sót dòng đang ghi dở.
-      let safe = S.rev || 0; for (const r of rows) if (Date.parse(r.updated_at) < now - 10e3) safe = Math.max(safe, r.rev); else break;
-      const last = rows[rows.length - 1].rev; S.rev = safe; persist();
+      let safe = st.rev || 0; for (const r of rows) if (Date.parse(r.updated_at) < now - 10e3) safe = Math.max(safe, r.rev); else break;
+      const last = rows[rows.length - 1].rev; st.rev = safe; keep();
       if (rows.length < 1000 || safe < last) break;
     }
     return total;
+  }
+  // Tải số liệu mới của một cửa hàng khác trên máy này (chỉ đọc), dùng cho báo cáo gộp.
+  const otherBusy = {};
+  async function pullOther(id) {
+    if (id === SHOP || otherBusy[id] || !navigator.onLine) return 0;
+    const sk = 'akpos_sync' + shopSfx(id), dk = 'akpos_v1' + shopSfx(id);
+    let T; try { T = JSON.parse(STORE.getItem(sk)) || {}; } catch (e) { return 0; }
+    const db = shopDB(id); if (!(T.url && T.key && T.refresh && T.uid) || !db) return 0;
+    otherBusy[id] = true;
+    try {
+      const get = async path => {
+        if (!T.access || !T.exp || Date.now() > T.exp - 60e3) {
+          const r = await fetch(T.url + '/auth/v1/token?grant_type=refresh_token', { method: 'POST', headers: { apikey: T.key, 'Content-Type': 'application/json' }, body: JSON.stringify({ refresh_token: T.refresh }) });
+          const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error_description || j.msg || j.message || ('Lỗi đăng nhập ' + r.status));
+          T.access = j.access_token; T.refresh = j.refresh_token; T.exp = Date.now() + (j.expires_in || 3600) * 1000;
+          STORE.setItem(sk, JSON.stringify({ ...(JSON.parse(STORE.getItem(sk)) || {}), access: T.access, refresh: T.refresh, exp: T.exp }));
+        }
+        const res = await fetch(T.url + path, { headers: { apikey: T.key, Authorization: 'Bearer ' + T.access } });
+        if (!res.ok) throw new Error('Máy chủ báo lỗi ' + res.status);
+        return res;
+      };
+      const mine = new Set(pendingOf(db, T).map(r => r.key));
+      const got = await pullInto(db, T, get, mine, () => { });
+      if (got) { const keep = DB; DB = db; try { recompute(); } finally { DB = keep; } STORE.setItem(dk, JSON.stringify(db)); }
+      T.last = Date.now(); STORE.setItem(sk, JSON.stringify(T));
+      return got;
+    } finally { otherBusy[id] = false; }
   }
   async function push() {
     const list = pending(); if (!list.length) return 0;
@@ -1599,6 +1713,8 @@ const Sync = (() => {
         if (localHas && !confirmBox('Trên mạng đã có dữ liệu cửa hàng. Máy này sẽ dùng dữ liệu trên mạng, dữ liệu riêng của máy này sẽ được thay thế (một file sao lưu sẽ được tải xuống trước). Tiếp tục?')) { disconnect(true); return; }
         if (localHas) backup();
         const keepDrafts = null; DB = emptyDB(); DB.ledger = 1; DB.drafts = keepDrafts; loadDrafts();
+        // Cài đặt mặc định của máy mới KHÔNG được gửi lên đè cài đặt cửa hàng (tên, tên đăng nhập, tài khoản ngân hàng…): lấy từ mạng về.
+        S.hashes = { 'settings/main': fnv(stable({ ...DB.settings })) };
         STORE.setItem(KEY, JSON.stringify(DB));
       }
       persist(); await run();
@@ -1639,7 +1755,7 @@ const Sync = (() => {
   setInterval(() => { if (on() && !document.hidden) run(); }, 15000);
   window.addEventListener('online', () => run());
   document.addEventListener('visibilitychange', () => { if (!document.hidden) run(); });
-  return { run, schedule, badge, settingsCard, connect, disconnect, pending, on, _state: () => S };
+  return { run, schedule, badge, settingsCard, connect, disconnect, pending, pullOther, on, _state: () => S };
 })();
 window.Sync = Sync;
 
