@@ -3,7 +3,7 @@
 const { chromium } = require('playwright');
 const http = require('http'), fs = require('fs'), path = require('path');
 const ROOT = path.join(__dirname, '..');
-const users = {}, tokens = {}, rows = []; let rev = 0, expireAll = false, calls401 = 0;
+const users = {}, tokens = {}, rows = []; const EI = { cfg: {}, calls: [], n: 0, fail: false }; let rev = 0, expireAll = false, calls401 = 0;
 const send = (r, code, obj) => { r.writeHead(code, { 'Content-Type': 'application/json' }); r.end(JSON.stringify(obj)); };
 const session = uid => { const a = 'a' + Math.random().toString(36).slice(2), f = 'r' + Math.random().toString(36).slice(2); tokens[a] = { uid, kind: 'a' }; tokens[f] = { uid, kind: 'r' }; return { access_token: a, refresh_token: f, expires_in: 3600, user: { id: uid } }; };
 const srv = http.createServer((q, r) => {
@@ -14,6 +14,18 @@ const srv = http.createServer((q, r) => {
       const g = u.searchParams.get('grant_type');
       if (g === 'password') { const x = users[b.email]; if (!x || x.pass !== b.password) return send(r, 400, { error_description: 'Invalid login credentials' }); return send(r, 200, session(x.uid)); }
       if (g === 'refresh_token') { const t = tokens[b.refresh_token]; if (!t || t.kind !== 'r') return send(r, 400, { error_description: 'Invalid Refresh Token' }); delete tokens[b.refresh_token]; return send(r, 200, session(t.uid)); }
+    }
+    if (u.pathname === '/functions/v1/meinvoice') {
+      const t = tokens[(q.headers.authorization || '').slice(7)];
+      if (!t || t.kind !== 'a') return send(r, 401, { message: 'JWT expired' });
+      const b = JSON.parse(body || '{}'); EI.calls.push(b); const c = EI.cfg[t.uid] || (EI.cfg[t.uid] = {});
+      if (b.action === 'info') return send(r, 200, { ok: true, configured: !!c.taxcode, taxcode: c.taxcode || '', username: c.username || '', series: c.series || '', vat: c.vat || '', hasClient: !!c.clientId });
+      if (b.action === 'setup') { if (b.cfg.password === 'sai') return send(r, 200, { ok: false, error: 'InvalidCredentials – Sai thông tin đăng nhập' }); Object.assign(c, b.cfg); return send(r, 200, { ok: true, templates: [{ series: '2C26MAA', templateNo: '2', name: 'HĐ bán hàng', mtt: true }, { series: '1C26TAA', templateNo: '1', name: 'HĐ GTGT', mtt: false }] }); }
+      if (b.action === 'series') { Object.assign(c, { series: b.series, vat: b.vat }); return send(r, 200, { ok: true }); }
+      if (b.action === 'publish') { if (EI.fail) return send(r, 200, { ok: false, error: 'Mất kết nối MISA', retry: true }); const n = ++EI.n; return send(r, 200, { ok: true, tx: 'TX' + n, no: String(n).padStart(8, '0'), code: 'M2-26-AB-' + n, series: c.series }); }
+      if (b.action === 'status') return send(r, 200, { ok: true, code: 'M2-26-AB' });
+      if (b.action === 'view') return send(r, 200, { ok: true, link: 'about:blank' });
+      return send(r, 400, { ok: false });
     }
     if (u.pathname === '/rest/v1/ak_records') {
       const tk = (q.headers.authorization || '').slice(7), t = tokens[tk];
@@ -234,6 +246,50 @@ const eq = (a, b, m) => ok(a === b || Math.abs(a - b) < 1e-6, `${m} (được ${
   await A.click('text=Lãi lỗ theo tháng'); ok((await A.textContent('.modal')).includes('Anh Khoa CS2'), 'Lãi lỗ theo tháng theo cửa hàng đã chọn'); await A.keyboard.press('Escape');
   await A.reload(); await A.waitForTimeout(300);
   ok(await A.evaluate(() => SHOP === '1' && !!curUser()), 'Tải lại trang vẫn ở cửa hàng 1, không bị đổi cửa hàng');
+
+  console.log('S10 Hóa đơn điện tử MISA (máy chủ giả lập)');
+  await go(A, 'cai-dat'); await A.waitForSelector('#ei-tax', { timeout: 5000 });
+  await alertOn(A);
+  await A.fill('#ei-tax', '0101234567'); await A.fill('#ei-user', 'chu@anhkhoa.vn'); await A.fill('#ei-pass', 'sai'); await A.fill('#ei-cid', 'cid-123'); await A.fill('#ei-sec', 'bimat-XYZ');
+  await A.click('text=Kết nối MISA & lấy ký hiệu hóa đơn'); await A.waitForTimeout(300);
+  ok((await A.evaluate(() => window.__al)).includes('Sai thông tin'), 'Sai mật khẩu MISA: báo lỗi rõ ràng');
+  await A.fill('#ei-pass', 'matkhauMISA'); await A.fill('#ei-cid', 'cid-123'); await A.fill('#ei-sec', 'bimat-XYZ');
+  await A.click('text=Kết nối MISA & lấy ký hiệu hóa đơn'); await A.waitForSelector('#ei-series', { timeout: 5000 });
+  ok((await A.textContent('#ei-series')).includes('2C26MAA – máy tính tiền'), 'Kết nối xong: hiện ký hiệu hóa đơn máy tính tiền');
+  ok(await A.evaluate(() => { let all = ''; for (let i = 0; i < localStorage.length; i++) all += localStorage.getItem(localStorage.key(i)); return !/matkhauMISA|bimat-XYZ/.test(all); }), 'Mật khẩu / ClientSecret MISA không lưu trên máy');
+  await A.check('#ei-on'); await A.click('#ei-box >> button:text-is("Lưu")'); await A.waitForTimeout(300);
+  ok(await A.evaluate(() => EI.on() && DB.settings.ei.series === '2C26MAA' && DB.settings.ei.mode === 'all'), 'Bật xuất HĐĐT, ký hiệu 2C26MAA, mọi hóa đơn');
+  await sell(A, 'Ngao trắng', 3); await A.waitForTimeout(500);
+  let last = await A.evaluate(() => DB.invoices[DB.invoices.length - 1]);
+  ok(last.ei && last.ei.st === 'ok' && last.ei.tx === 'TX1' && last.ei.no === '00000001', 'Thanh toán xong tự xuất HĐĐT, lưu số + mã tra cứu');
+  const pub = EI.calls.filter(c => c.action === 'publish').pop();
+  ok(pub && pub.sale.lines[0].qty === 3 && pub.sale.lines[0].price > 0 && pub.sale.id === last.id && pub.sale.method === 'cash', 'Gửi đúng dòng hàng, số lượng, giá, hình thức thanh toán');
+  await A.evaluate(id => printInvoice(id), last.id); const pr = await A.textContent('#print');
+  ok(pr.includes('HÓA ĐƠN ĐIỆN TỬ') && pr.includes('Mã tra cứu: TX1') && pr.includes('2C26MAA'), 'Hóa đơn in có ký hiệu + mã tra cứu');
+  await go(A, 'ban-hang'); await A.click('.pcard:has-text("Ngao trắng")'); await A.fill('#w-q', '2'); await A.click('text=Thêm vào đơn');
+  await A.click('text=HĐ công ty'); await A.fill('#b-taxcode', '123'); await A.click('.modal >> text=Lưu'); await A.waitForTimeout(100);
+  ok((await A.evaluate(() => window.__al)).includes('10 số'), 'Kiểm tra mã số thuế người mua');
+  await A.fill('#b-taxcode', '0109876543'); await A.fill('#b-legalName', 'Công ty TNHH Biển Xanh'); await A.fill('#b-address', 'Hà Đông, Hà Nội'); await A.click('.modal >> text=Lưu');
+  ok((await A.textContent('#pos-r')).includes('MST 0109876543'), 'Đơn hiện MST người mua');
+  await A.click('text=Thanh toán (không in)'); await A.waitForTimeout(500);
+  const p2 = EI.calls.filter(c => c.action === 'publish').pop();
+  ok(p2.sale.buyer.taxcode === '0109876543' && p2.sale.buyer.legalName === 'Công ty TNHH Biển Xanh', 'HĐĐT ghi tên công ty + MST người mua');
+  ok(await A.evaluate(() => !POS.buyer), 'Đơn mới không giữ thông tin người mua của đơn trước');
+  EI.fail = true; await sell(A, 'Ngao trắng', 1); await A.waitForTimeout(500);
+  last = await A.evaluate(() => DB.invoices[DB.invoices.length - 1]);
+  ok(last.ei.st === 'err' && last.ei.err.includes('Mất kết nối'), 'MISA lỗi: hóa đơn vẫn bán xong, đánh dấu lỗi HĐĐT');
+  await go(A, 'hoa-don'); ok((await A.textContent('.t')).includes('Lỗi HĐĐT'), 'Danh sách hóa đơn hiện “Lỗi HĐĐT”');
+  EI.fail = false; await A.evaluate(() => EI.run()); await A.waitForTimeout(400);
+  ok(await A.evaluate(id => DB.invoices.find(i => i.id === id).ei.st === 'ok', last.id), 'Tự gửi lại khi MISA hoạt động lại');
+  await A.context().setOffline(true); await sell(A, 'Ngao trắng', 1); await A.waitForTimeout(300);
+  last = await A.evaluate(() => DB.invoices[DB.invoices.length - 1]);
+  ok(last.ei.st === 'wait' || last.ei.st === 'err', 'Mất mạng: hóa đơn vào hàng chờ HĐĐT');
+  await A.context().setOffline(false); await A.evaluate(() => EI.run(true)); await A.waitForTimeout(500);
+  ok(await A.evaluate(id => DB.invoices.find(i => i.id === id).ei.st === 'ok', last.id), 'Có mạng lại: gửi hóa đơn trong hàng chờ');
+  await sync(A); await sync(B);
+  ok(await B.evaluate(id => { const i = DB.invoices.find(x => x.id === id); return i && i.ei && i.ei.st === 'ok'; }, last.id), 'Máy khác thấy trạng thái HĐĐT qua đồng bộ');
+  const nPub = EI.calls.filter(c => c.action === 'publish').length; await B.evaluate(() => EI.run()); await B.waitForTimeout(300);
+  eq(EI.calls.filter(c => c.action === 'publish').length, nPub, 'Máy khác không gửi trùng hóa đơn đã xuất');
 
   ok(errs.length === 0, 'Không có lỗi JavaScript' + (errs.length ? ': ' + errs.join(' | ') : ''));
   console.log(`\nKết quả: ${pass} đạt, ${fail} lỗi`);

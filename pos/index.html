@@ -559,6 +559,7 @@ function render() {
   if (v.after) v.after();
   document.title = (NAV.find(n => n[0] === r) || NAV[0])[2] + ' – ' + DB.settings.name;
   if (window.SNAP) { SNAP.daily(); backupNag(); if (r === 'cai-dat') SNAP.card(); }
+  if (r === 'cai-dat' && window.EI) EI.card();
 }
 window.addEventListener('hashchange', () => { closeModal(); render(); });
 function toggleNav() {
@@ -569,8 +570,8 @@ const VIEWS = {};
 
 /* ============ BÁN HÀNG ============ */
 const POS = { q: '', cat: '', cart: [], cust: '', discount: 0, discPct: false, paid: null, method: 'cash', note: '', open: false, tabs: [], cur: 0 };
-const ORDER_FIELDS = ['cart', 'cust', 'discount', 'discPct', 'paid', 'method', 'note'];
-const blankOrder = () => ({ cart: [], cust: '', discount: 0, discPct: false, paid: null, method: 'cash', note: '' });
+const ORDER_FIELDS = ['cart', 'cust', 'discount', 'discPct', 'paid', 'method', 'note', 'buyer'];
+const blankOrder = () => ({ cart: [], cust: '', discount: 0, discPct: false, paid: null, method: 'cash', note: '', buyer: null });
 const snapOrder = () => JSON.parse(JSON.stringify(Object.fromEntries(ORDER_FIELDS.map(k => [k, POS[k]]))));
 function loadDrafts() {
   const d = DB.drafts;
@@ -749,6 +750,7 @@ function drawCart() {
     ${t.paid > t.total ? `<div class="l"><span>Tiền thừa trả khách</span><b style="color:var(--ok)">${money(t.paid - t.total)}</b></div>` : ''}
     ${t.paid < t.total ? `<div class="l"><span>Còn nợ</span><b style="color:var(--bad)">${money(t.total - t.paid)}</b></div>` : ''}
     <input class="in" placeholder="Ghi chú đơn hàng" value="${esc(POS.note)}" onchange="POS.note=this.value">
+    ${window.EI && EI.on() ? `<div class="row small"><button class="btn sm" onclick="buyerForm()">🧾 ${(DB.settings.ei || {}).mode === 'ask' ? 'Xuất HĐĐT' : 'HĐ công ty'}</button><span class="mut">${POS.buyer ? (POS.buyer.taxcode ? 'MST ' + esc(POS.buyer.taxcode) + ' · ' + esc(POS.buyer.legalName || '') : 'Xuất hóa đơn điện tử' + (POS.buyer.name ? ' · ' + esc(POS.buyer.name) : '')) : (DB.settings.ei || {}).mode === 'ask' ? 'Không xuất HĐĐT' : 'Khách lẻ'}</span></div>` : ''}
     <div class="row" style="margin-top:4px">
       <button class="btn" onclick="if(confirmBox('Xóa toàn bộ đơn đang bán?')){resetPOS();drawCart()}" ${POS.cart.length ? '' : 'disabled'}>Xóa đơn</button>
       ${DB.settings.bankAcc && POS.method === 'bank' ? `<button class="btn" onclick="showQR(${t.paid > t.total ? t.total : t.paid})" ${POS.cart.length ? '' : 'disabled'}>QR</button>` : ''}
@@ -761,7 +763,22 @@ function drawCart() {
 }
 function chgQty(i, d) { const l = POS.cart[i]; l.qty = Math.max(0, +(l.qty + d).toFixed(3)); if (!l.qty) POS.cart.splice(i, 1); POS.paid = null; drawCart(); }
 function setQty(i, v) { const q = numQ(v); if (q <= 0) POS.cart.splice(i, 1); else POS.cart[i].qty = q; POS.paid = null; drawCart(); }
-function resetPOS() { Object.assign(POS, { cart: [], cust: '', discount: 0, discPct: false, paid: null, method: 'cash', note: '' }); }
+function resetPOS() { Object.assign(POS, { cart: [], cust: '', discount: 0, discPct: false, paid: null, method: 'cash', note: '', buyer: null }); }
+// Người mua cần hóa đơn điện tử ghi tên công ty / mã số thuế.
+function buyerForm() {
+  const b = POS.buyer || {}, f = (k, l, x = '') => `<label class="f"><span>${l}</span><input id="b-${k}" class="in" value="${esc(b[k] || '')}" ${x}></label>`;
+  modal('Thông tin người mua trên hóa đơn điện tử', `<p class="small mut">Khách lẻ không cần nhập. Khách là công ty: nhập mã số thuế, tên công ty, địa chỉ.</p>
+    ${f('taxcode', 'Mã số thuế', 'inputmode="numeric"')}${f('legalName', 'Tên công ty / đơn vị')}${f('address', 'Địa chỉ')}
+    <div class="grid2">${f('name', 'Họ tên người mua')}${f('email', 'Email nhận hóa đơn', 'type="email"')}</div>`,
+    `${POS.buyer ? '<button class="btn bad" onclick="POS.buyer=null;closeModal();drawCart()">Bỏ</button>' : ''}<span class="sp"></span><button class="btn" onclick="closeModal()">Đóng</button><button class="btn pri" onclick="saveBuyer()">Lưu</button>`);
+}
+function saveBuyer() {
+  const b = {}; ['taxcode', 'legalName', 'address', 'name', 'email'].forEach(k => { const v = $('#b-' + k).value.trim(); if (v) b[k] = v; });
+  if (b.taxcode && !/^\d{10}(-\d{3})?$|^\d{12}$/.test(b.taxcode)) return alert('Mã số thuế gồm 10 số (hoặc 10 số-3 số, hoặc 12 số)');
+  if (b.taxcode && (!b.legalName || !b.address)) return alert('Có mã số thuế thì cần nhập tên công ty và địa chỉ');
+  if (b.email && !/^\S+@\S+\.\S+$/.test(b.email)) return alert('Email không đúng');
+  POS.buyer = b; closeModal(); drawCart();
+}
 
 function checkout(print) {
   if (!POS.cart.length) return;
@@ -774,6 +791,8 @@ function checkout(print) {
     items: POS.cart.map(l => ({ ...l })), sub: t.sub, disc: t.disc, total: t.total,
     paid, given: t.paid, method: POS.method, debt, note: POS.note, status: 'done', staff: (curUser() || {}).name || '',
   };
+  if (POS.buyer) inv.buyer = POS.buyer;
+  if (window.EI) EI.mark(inv);
   DB.invoices.push(inv);
   inv.items.forEach(l => { const p = prod(l.pid); if (p) p.stock = +(p.stock - l.qty).toFixed(3); });
   if (debt > 0) { const c = partner(POS.cust); c.debt = (c.debt || 0) + debt; }
@@ -784,7 +803,7 @@ function checkout(print) {
   persistDrafts();
   toast('Đã thanh toán ' + inv.code);
   render();
-  if (print) printInvoice(inv.id);
+  if (inv.ei) EI.afterSale(inv, print); else if (print) printInvoice(inv.id);
   if (inv.method === 'bank' && inv.paid && DB.settings.bankBin && DB.settings.bankAcc) showQR(inv.paid, inv.code);
 }
 // Ảnh mã VietQR (cần Internet). tpl: compact2 = có logo ngân hàng, qr_only = chỉ mã (để in).
@@ -827,6 +846,10 @@ function printInvoice(id) {
       ${inv.debt ? `<tr><td>Còn nợ</td><td class="r">${money(inv.debt)}</td></tr>` : ''}
       ${c && c.debt ? `<tr><td>Tổng nợ hiện tại</td><td class="r">${money(c.debt)}</td></tr>` : ''}</table>
     ${inv.note ? `<hr><div>Ghi chú: ${esc(inv.note)}</div>` : ''}
+    ${inv.ei && inv.ei.st === 'ok' ? `<hr><div class="c"><b>HÓA ĐƠN ĐIỆN TỬ</b><br>(khởi tạo từ máy tính tiền)</div>
+      <div>Ký hiệu: ${esc(inv.ei.series || '')}${inv.ei.no ? ' · Số: ' + esc(inv.ei.no) : ''}</div>${inv.ei.code ? `<div>Mã CQT: ${esc(inv.ei.code)}</div>` : ''}
+      ${inv.buyer && inv.buyer.taxcode ? `<div>Người mua: ${esc(inv.buyer.legalName || '')} – MST ${esc(inv.buyer.taxcode)}</div>` : ''}
+      <div>Tra cứu: ${EI_LOOKUP.replace('https://', '')}</div><div>Mã tra cứu: <b>${esc(inv.ei.tx || '')}</b></div>` : inv.ei && inv.status === 'done' ? '<hr><div class="c small">Hóa đơn điện tử đang được gửi, tra cứu sau</div>' : ''}
     ${qa ? `<hr><div class="c"><b>QUÉT MÃ ĐỂ CHUYỂN KHOẢN</b><br><img id="rc-qr" src="${qrUrl(qa, inv.code, 'qr_only')}" style="width:42mm;max-width:90%;margin:4px auto;display:block" alt="">
       <div>Số tiền: <b>${money(qa)} đ</b></div><div>${esc(s.bankName || '')}</div><div>STK: ${esc(s.bankAcc)} – ${esc(s.bankBin)}</div><div>Nội dung: ${inv.code}</div></div>` : ''}
     <hr><div class="c">${esc(s.footer)}</div></div>`;
@@ -853,7 +876,7 @@ VIEWS['hoa-don'] = function () {
   <div class="tw"><table class="t"><tr><th>Mã</th><th>Thời gian</th><th>Khách hàng</th><th class="right">Tổng</th><th class="right hide-m">Đã trả</th><th>Trạng thái</th></tr>
   ${list.map(i => `<tr class="click" onclick="viewInvoice('${i.id}')"><td>${i.code}</td><td>${dtStr(i.date)}</td><td>${esc((partner(i.cust) || {}).name || 'Khách lẻ')}</td>
     <td class="right">${money(i.total)}</td><td class="right hide-m">${money(i.paid)}</td>
-    <td>${i.status === 'cancel' ? '<span class="tag bad">Đã hủy</span>' : i.debt ? '<span class="tag warn">Còn nợ</span>' : '<span class="tag ok">Hoàn thành</span>'}${invReturns(i.code).length ? ' <span class="tag warn">Có trả hàng</span>' : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">Chưa có hóa đơn</td></tr>'}
+    <td>${i.status === 'cancel' ? '<span class="tag bad">Đã hủy</span>' : i.debt ? '<span class="tag warn">Còn nợ</span>' : '<span class="tag ok">Hoàn thành</span>'}${invReturns(i.code).length ? ' <span class="tag warn">Có trả hàng</span>' : ''}${window.EI ? EI.tag(i) : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">Chưa có hóa đơn</td></tr>'}
   </table></div></div>`;
 };
 function viewInvoice(id) {
@@ -865,9 +888,14 @@ function viewInvoice(id) {
     <tr><td>Giảm giá</td><td class="right">${money(i.disc)}</td></tr><tr><td><b>Khách cần trả</b></td><td class="right"><b>${money(i.total)}</b></td></tr>
     <tr><td>Đã trả (${METHODS[i.method]})</td><td class="right">${money(i.paid)}</td></tr><tr><td>Ghi nợ</td><td class="right">${money(i.debt)}</td></tr></table>
     ${i.note ? `<p>Ghi chú: ${esc(i.note)}</p>` : ''}${i.status === 'cancel' ? '<p class="tag bad">Hóa đơn đã hủy</p>' : ''}
+    ${i.ei ? `<div class="card" style="margin-top:10px;padding:10px"><b>Hóa đơn điện tử:</b> ${i.ei.st === 'ok' ? `<span class="tag ok">Đã xuất</span> Ký hiệu ${esc(i.ei.series || '')} · Số ${esc(i.ei.no || '…')}${i.ei.code ? ' · Mã CQT ' + esc(i.ei.code) : ''} · Mã tra cứu <b>${esc(i.ei.tx || '')}</b>`
+      : i.ei.st === 'err' ? `<span class="tag bad">Lỗi</span> <span class="small">${esc(i.ei.err || '')}</span>` : '<span class="tag warn">Đang chờ gửi</span>'}
+      ${i.buyer && i.buyer.taxcode ? `<div class="small">Người mua: ${esc(i.buyer.legalName || '')} – MST ${esc(i.buyer.taxcode)} – ${esc(i.buyer.address || '')}</div>` : ''}</div>` : ''}
     ${invReturns(i.code).map(r => `<p class="small"><span class="tag warn">Trả hàng ${r.code}</span> ${dtStr(r.date)} · ${r.items.map(l => esc(l.name) + ' ' + qty(l.qty) + ' ' + esc(l.unit)).join(', ')} · hoàn ${money(r.total)} đ (${r.method === 'debt' ? 'trừ công nợ' : METHODS[r.method]})</p>`).join('')}`,
     `${isOwner() && i.status === 'done' && !invReturns(i.code).length ? `<button class="btn bad" onclick="cancelInvoice('${i.id}')">Hủy hóa đơn</button>` : ''}
-     ${isOwner() && i.status === 'done' && i.items.some(l => l.qty - (l.ret || 0) > 0) ? `<button class="btn" onclick="returnForm('${i.id}')">↩ Trả hàng</button>` : ''}<span class="sp"></span>
+     ${isOwner() && i.status === 'done' && i.items.some(l => l.qty - (l.ret || 0) > 0) ? `<button class="btn" onclick="returnForm('${i.id}')">↩ Trả hàng</button>` : ''}${window.EI && i.status === 'done' && i.ei && i.ei.st !== 'ok' ? `<button class="btn" onclick="EI.resend('${i.id}')">Gửi lại HĐĐT</button>` : ''}
+     ${window.EI && isOwner() && i.status === 'done' && !i.ei && EI.on() ? `<button class="btn" onclick="EI.resend('${i.id}')">Xuất HĐĐT</button>` : ''}
+     ${i.ei && i.ei.st === 'ok' ? `<button class="btn" onclick="EI.view('${i.id}')">Xem HĐĐT</button>` : ''}<span class="sp"></span>
      <button class="btn" onclick="closeModal()">Đóng</button><button class="btn pri" onclick="printInvoice('${i.id}')">In lại</button>`, { wide: true });
 }
 const invReturns = code => (DB.returns || []).filter(r => r.inv === code);
@@ -880,7 +908,8 @@ function returnForm(id) {
       <td class="right"><input class="in rq" data-k="${k}" data-max="${max}" style="width:90px;text-align:right" inputmode="decimal" value="0" ${max > 0 ? '' : 'disabled'} oninput="retCalc()"></td><td class="right" id="rv-${k}">0</td></tr>`; }).join('')}</table></div>
     <div class="row" style="margin-top:12px"><span>Tổng tiền hoàn</span><span class="sp"></span><b id="r-tot" style="font-size:20px;color:var(--pri)">0</b></div>
     <label class="f" style="margin-top:10px"><span>Hoàn tiền bằng</span><select id="r-m" class="in">${c && c.debt > 0 ? '<option value="debt">Trừ vào công nợ của khách</option>' : ''}${Object.entries(METHODS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label>
-    <label class="f"><span>Lý do</span><input id="r-n" class="in" placeholder="VD: hàng chết, khách đổi ý"></label>`,
+    <label class="f"><span>Lý do</span><input id="r-n" class="in" placeholder="VD: hàng chết, khách đổi ý"></label>
+    ${i.ei && i.ei.st === 'ok' ? `<p class="small" style="color:var(--bad)">Hóa đơn này đã xuất hóa đơn điện tử (${esc(i.ei.series)} số ${esc(i.ei.no || '')}). Trả hàng cần lập hóa đơn điều chỉnh trên app3.meinvoice.vn.</p>` : ''}`,
     `<button class="btn" onclick="viewInvoice('${id}')">Quay lại</button><button class="btn pri" onclick="saveReturn()">Xác nhận trả hàng</button>`, { wide: true });
 }
 function retCalc() {
@@ -905,7 +934,8 @@ function saveReturn() {
 }
 function cancelInvoice(id) {
   const i = DB.invoices.find(x => x.id === id);
-  if (!confirmBox(`Hủy hóa đơn ${i.code}? Hàng sẽ được trả lại kho, tiền thu và công nợ của hóa đơn sẽ được hoàn lại.`)) return;
+  const eiDone = i.ei && i.ei.st === 'ok';
+  if (!confirmBox(`Hủy hóa đơn ${i.code}? Hàng sẽ được trả lại kho, tiền thu và công nợ của hóa đơn sẽ được hoàn lại.` + (eiDone ? `\n\nLƯU Ý: hóa đơn điện tử ${i.ei.series} số ${i.ei.no} đã gửi cơ quan thuế. Phần mềm chỉ hủy trong sổ bán hàng; anh cần lập hóa đơn thay thế/điều chỉnh trên app3.meinvoice.vn.` : ''))) return;
   i.status = 'cancel';
   i.items.forEach(l => { const p = prod(l.pid); if (p) p.stock = +(p.stock + l.qty).toFixed(3); });
   if (i.debt) { const c = partner(i.cust); if (c) c.debt -= i.debt; }
@@ -1450,6 +1480,8 @@ VIEWS['cai-dat'] = function () {
     <div class="row"><button class="btn pri" onclick="saveLogin()">Lưu tài khoản đăng nhập</button>${staffAcct() ? '<button class="btn" onclick="delStaffPin()">Tắt đăng nhập nhân viên</button>' : ''}</div>
     <p class="small mut">Nhân viên: bán hàng, xem hóa đơn, khách hàng, thu nợ, nhập hàng, báo hàng chết. Không xem lợi nhuận, không sửa giá trong đơn, không hủy hóa đơn/phiếu nhập hay trả hàng, không vào sổ quỹ, báo cáo, cài đặt. Máy khác muốn đăng nhập được phải bật <b>Đồng bộ</b> cùng tài khoản cửa hàng.</p></div>
   ${window.Sync ? Sync.settingsCard() : ''}
+  <div class="card" style="margin:20px 0 14px"><h2>Hóa đơn điện tử (MISA meInvoice)</h2>
+    ${window.Sync && Sync.on() ? '<div id="ei-box"><p class="small mut">Đang tải…</p></div>' : '<p class="small mut">Cần bật <b>Đồng bộ</b> ở trên trước: hóa đơn điện tử được gửi qua máy chủ của cửa hàng.</p>'}</div>
   ${shopsCard()}
   <div class="card" style="margin:20px 0 14px"><h2>Sao lưu dữ liệu</h2>
     <p class="small mut">Dữ liệu đang lưu trên thiết bị này. Hãy tải file sao lưu thường xuyên (ví dụ cuối mỗi ngày) và cất vào Google Drive / Zalo. Dùng file này để chuyển dữ liệu sang máy khác.</p>
@@ -1752,12 +1784,155 @@ const Sync = (() => {
       <label class="f"><span>Mã máy (để trống: phần mềm tự chọn A, B, C… không trùng máy khác)</span><input id="sy-tag" class="in" style="max-width:120px" maxlength="2" placeholder="Tự chọn" value="${esc(S.tag || '')}"></label>
       <div class="row"><button class="btn pri" onclick="Sync.connect(false)">Đăng nhập & kết nối</button><button class="btn" onclick="Sync.connect(true)">Tạo tài khoản cửa hàng mới</button></div></div>`;
   }
+  async function fn(name, body) {
+    if (!on()) throw new Error('Chưa bật Đồng bộ trên máy này');
+    const res = await api('/functions/v1/' + name, { method: 'POST', body: JSON.stringify(body) });
+    return res.json();
+  }
   setInterval(() => { if (on() && !document.hidden) run(); }, 15000);
   window.addEventListener('online', () => run());
   document.addEventListener('visibilitychange', () => { if (!document.hidden) run(); });
-  return { run, schedule, badge, settingsCard, connect, disconnect, pending, pullOther, on, _state: () => S };
+  return { run, schedule, badge, settingsCard, connect, disconnect, pending, pullOther, fn, on, _state: () => S };
 })();
 window.Sync = Sync;
+
+/* ============ HÓA ĐƠN ĐIỆN TỬ (MISA meInvoice, khởi tạo từ máy tính tiền) ============
+   Phần mềm gửi hóa đơn lên hàm máy chủ "meinvoice" trên Supabase; hàm đó giữ tài khoản MISA
+   và gửi sang MISA. Mất mạng: hóa đơn nằm trong hàng chờ, có mạng lại tự gửi. */
+const EI_MODES = { all: 'Mọi hóa đơn (đúng quy định hóa đơn máy tính tiền)', bank: 'Chỉ hóa đơn chuyển khoản / thẻ', ask: 'Chỉ khi bấm “Xuất HĐĐT” cho đơn đó' };
+const EI_VATS = [['KCT', 'KCT – Không chịu thuế'], ['KKKNT', 'KKKNT – Không kê khai, tính nộp thuế'], ['0%', '0%'], ['5%', '5%'], ['8%', '8%'], ['10%', '10%']];
+const EI_LOOKUP = 'https://www.meinvoice.vn/tra-cuu';
+const EI = (() => {
+  const cfg = () => DB.settings.ei || {};
+  const on = () => !!(cfg().on && cfg().series);
+  let chain = Promise.resolve();
+  const enqueue = f => (chain = chain.then(f, f));
+  function want(inv) {
+    if (!on()) return false; const m = cfg().mode || 'all';
+    return m === 'all' || (m === 'bank' && inv.method !== 'cash') || !!inv.buyer;
+  }
+  function mark(inv) { if (want(inv)) inv.ei = { st: 'wait', dev: devTag() }; }
+  function saleOf(inv) {
+    const c = partner(inv.cust), b = inv.buyer || {};
+    return { id: inv.id, code: inv.code, date: inv.date, method: inv.method, disc: inv.disc, shopName: DB.settings.name,
+      lines: inv.items.map(l => ({ code: (prod(l.pid) || {}).code || '', name: l.name, unit: l.unit, qty: l.qty, price: l.price })),
+      buyer: { name: b.name || (c ? c.name : ''), legalName: b.legalName || '', taxcode: b.taxcode || '', address: b.address || '', email: b.email || '', phone: b.phone || (c ? c.phone : '') || '' } };
+  }
+  async function send(inv) {
+    const e = inv.ei; if (!e || e.st === 'ok' || inv.status !== 'done') return;
+    let r; try { r = await Sync.fn('meinvoice', { action: 'publish', sale: saleOf(inv) }); } catch (x) { r = { ok: false, error: x.message || String(x), retry: true }; }
+    const cur = DB.invoices.find(i => i.id === inv.id); if (!cur || !cur.ei) return; // dữ liệu có thể đã được tải lại khi đang gửi
+    if (r.ok) Object.assign(cur.ei, { st: 'ok', tx: r.tx, no: r.no, code: r.code, series: r.series, err: '', at: Date.now() });
+    else Object.assign(cur.ei, { st: 'err', err: r.error || 'Lỗi', retry: !!r.retry, n: (cur.ei.n || 0) + 1 });
+    save(); paint();
+  }
+  // Gửi các hóa đơn đang chờ. Mặc định chỉ gửi hóa đơn do chính máy này bán (tránh hai máy cùng gửi).
+  function run(manual) {
+    return enqueue(async () => {
+      if (!on() || !Sync.on() || !navigator.onLine) return;
+      const tag = devTag();
+      const q = DB.invoices.filter(i => i.status === 'done' && i.ei && (i.ei.st === 'wait' || (i.ei.st === 'err' && (manual || (i.ei.retry && (i.ei.n || 0) < 20))))
+        && (manual || (i.ei.dev || '') === tag)).sort((a, b) => a.date - b.date);
+      for (const inv of q) { await send(inv); if (!navigator.onLine) break; }
+      // Hóa đơn đã phát hành nhưng chưa có mã của cơ quan thuế: hỏi lại.
+      for (const inv of DB.invoices.filter(i => i.ei && i.ei.st === 'ok' && !i.ei.code && i.ei.tx && (i.ei.dev || '') === tag && Date.now() - (i.ei.at || 0) < 864e5).slice(0, 5)) {
+        try { const r = await Sync.fn('meinvoice', { action: 'status', tx: inv.ei.tx }); if (r.ok && r.code) { inv.ei.code = r.code; save(); } } catch (x) { }
+      }
+    });
+  }
+  // Sau khi thanh toán: gửi ngay; cần in thì chờ tối đa vài giây để in kèm mã tra cứu.
+  async function afterSale(inv, print) {
+    const p = enqueue(() => send(inv));
+    if (print) {
+      if (navigator.onLine && Sync.on()) { toast('Đang lấy mã hóa đơn điện tử…'); await Promise.race([p, new Promise(r => setTimeout(r, 8000))]); }
+      printInvoice(inv.id);
+    }
+    const cur = DB.invoices.find(i => i.id === inv.id);
+    await p; if (cur && cur.ei && cur.ei.st === 'err') toast('Chưa xuất được hóa đơn điện tử ' + inv.code + ': ' + cur.ei.err);
+  }
+  function paint() { const b = document.getElementById('ei-queue'); if (b) b.innerHTML = queueHTML(); }
+  function queueHTML() {
+    const w = DB.invoices.filter(i => i.status === 'done' && i.ei && i.ei.st === 'wait').length, e = DB.invoices.filter(i => i.status === 'done' && i.ei && i.ei.st === 'err').length;
+    const ok = DB.invoices.filter(i => i.ei && i.ei.st === 'ok' && isoDay(i.date) === isoDay(Date.now())).length;
+    return `Hôm nay đã xuất <b>${ok}</b> hóa đơn điện tử · Đang chờ gửi <b>${w}</b> · Lỗi <b style="color:${e ? 'var(--bad)' : 'inherit'}">${e}</b>
+      ${w + e ? ' <button class="btn sm" onclick="EI.run(true).then(render)">Gửi lại ngay</button>' : ''}`;
+  }
+  const tag = inv => !inv.ei ? '' : inv.ei.st === 'ok' ? ' <span class="tag ok">HĐĐT</span>' : inv.ei.st === 'err' ? ' <span class="tag bad">Lỗi HĐĐT</span>' : ' <span class="tag warn">Chờ HĐĐT</span>';
+  // ---- Cài đặt ----
+  let tpl = null;
+  function card() {
+    const box = document.getElementById('ei-box'); if (!box || !Sync.on()) return;
+    Sync.fn('meinvoice', { action: 'info' }).then(r => { window._eiInfo = r; draw(); }).catch(x => { box.innerHTML = `<p class="small" style="color:var(--bad)">Chưa kết nối được máy chủ hóa đơn: ${esc(x.message || x)}</p>`; });
+  }
+  function draw() {
+    const box = document.getElementById('ei-box'), r = window._eiInfo || {}; if (!box) return;
+    const c = cfg(), pw = (id, ph) => `<input id="${id}" class="in" type="password" autocomplete="new-password" placeholder="${ph}">`;
+    const series = tpl || (r.series ? [{ series: r.series, templateNo: r.templateNo, name: '', mtt: r.series.charAt(4) === 'M' }] : []);
+    box.innerHTML = `
+      <details ${r.configured ? '' : 'open'}><summary style="cursor:pointer"><b>1. Tài khoản MISA</b> ${r.configured ? `<span class="tag ok">Đã lưu · MST ${esc(r.taxcode)}</span>` : '<span class="tag warn">Chưa kết nối</span>'}</summary>
+        <p class="small mut">ClientID và ClientSecret lấy ở <b>developer.misa.vn</b> (Tạo ứng dụng → Gửi yêu cầu tích hợp meInvoice → Lấy thông tin xác thực). Tài khoản và mật khẩu là tài khoản đăng nhập <b>meInvoice</b>. Các thông tin này được gửi thẳng lên máy chủ của cửa hàng, không lưu trên máy này.</p>
+        <div class="grid2"><label class="f"><span>Mã số thuế người bán</span><input id="ei-tax" class="in" value="${esc(r.taxcode || '')}" inputmode="numeric"></label>
+        <label class="f"><span>Tài khoản meInvoice (email / SĐT)</span><input id="ei-user" class="in" value="${esc(r.username || '')}" autocomplete="off"></label></div>
+        <div class="grid2"><label class="f"><span>Mật khẩu meInvoice</span>${pw('ei-pass', r.configured ? 'Đã lưu – để trống nếu không đổi' : '')}</label>
+        <label class="f"><span>ClientID</span>${pw('ei-cid', r.hasClient ? 'Đã lưu – để trống nếu không đổi' : '')}</label></div>
+        <label class="f"><span>ClientSecret</span>${pw('ei-sec', r.hasClient ? 'Đã lưu – để trống nếu không đổi' : '')}</label>
+        <details class="small mut"><summary style="cursor:pointer">Nâng cao</summary><label class="f"><span>Địa chỉ API (để trống = mặc định của MISA)</span><input id="ei-base" class="in" placeholder="https://developer.misa.vn/apis/itg/meinvoice"></label></details>
+        <div id="ei-2fa"></div>
+        <button class="btn pri" onclick="EI.connect()">Kết nối MISA & lấy ký hiệu hóa đơn</button></details>
+      ${r.configured ? `<div style="margin-top:14px"><b>2. Xuất hóa đơn</b>
+        <div class="grid2"><label class="f"><span>Ký hiệu hóa đơn</span><select id="ei-series" class="in">${series.map(t => `<option value="${esc(t.series)}" data-t="${esc(t.templateNo || '')}" ${t.series === (c.series || r.series) ? 'selected' : ''}>${esc(t.series)}${t.mtt ? ' – máy tính tiền' : ''}${t.name ? ' – ' + esc(t.name) : ''}</option>`).join('') || '<option value="">Bấm “Kết nối MISA” để tải ký hiệu</option>'}</select></label>
+        <label class="f"><span>Thuế suất GTGT (hóa đơn ký hiệu bắt đầu bằng 1)</span><select id="ei-vat" class="in">${EI_VATS.map(([v, l]) => `<option value="${v}" ${(c.vat || r.vat || 'KCT') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
+        <label class="f"><span>Xuất hóa đơn điện tử cho</span><select id="ei-mode" class="in">${Object.entries(EI_MODES).map(([k, l]) => `<option value="${k}" ${(c.mode || 'all') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+        <label class="row" style="margin:6px 0 10px"><input type="checkbox" id="ei-on" ${c.on ? 'checked' : ''}> <b>Bật xuất hóa đơn điện tử khi thanh toán</b></label>
+        <button class="btn pri" onclick="EI.saveCfg()">Lưu</button>
+        <p class="small mut">Hóa đơn bán hàng (ký hiệu bắt đầu bằng <b>2</b>, dành cho hộ kinh doanh) không có thuế suất. Thuế suất của hàng hải sản tươi sống: hỏi kế toán hoặc MISA cho đúng loại hình của cửa hàng. Giá bán trong phần mềm được hiểu là giá đã gồm thuế.</p>
+        <p class="small" id="ei-queue">${queueHTML()}</p></div>` : ''}`;
+  }
+  async function connect() {
+    const v = id => ($('#' + id) || {}).value || '';
+    const f = { taxcode: v('ei-tax').trim(), username: v('ei-user').trim(), password: v('ei-pass'), clientId: v('ei-cid').trim(), clientSecret: v('ei-sec').trim(), base: v('ei-base').trim() };
+    if (!f.base) delete f.base;
+    toast('Đang kết nối MISA…');
+    try {
+      const r = await Sync.fn('meinvoice', { action: 'setup', cfg: f });
+      if (r.need2fa) { $('#ei-2fa').innerHTML = `<p class="small">${esc(r.error)}</p><div class="row"><input id="ei-otp" class="in" style="max-width:160px" inputmode="numeric" placeholder="Mã xác thực"><button class="btn pri" onclick="EI.twofa()">Xác nhận</button></div>`; return; }
+      if (!r.ok) return alert('Không kết nối được MISA: ' + r.error);
+      tpl = r.templates || []; toast('Đã kết nối MISA');
+      window._eiInfo = (await Sync.fn('meinvoice', { action: 'info' })); draw();
+      if (!tpl.length) alert('Đã đăng nhập MISA nhưng chưa có ký hiệu hóa đơn nào trong năm nay. Hãy đăng ký ký hiệu hóa đơn máy tính tiền trên meInvoice trước.');
+    } catch (x) { alert('Không kết nối được: ' + (x.message || x)); }
+  }
+  async function twofa() {
+    try { const r = await Sync.fn('meinvoice', { action: 'twofa', code: $('#ei-otp').value }); if (!r.ok) return alert(r.error); tpl = r.templates || []; window._eiInfo = await Sync.fn('meinvoice', { action: 'info' }); draw(); toast('Đã xác thực MISA'); }
+    catch (x) { alert(x.message || x); }
+  }
+  async function saveCfg() {
+    const sel = $('#ei-series'), o = sel && sel.selectedOptions[0];
+    if (!o || !o.value) return alert('Chọn ký hiệu hóa đơn');
+    const series = o.value, templateNo = o.dataset.t || '', vat = $('#ei-vat').value, mode = $('#ei-mode').value, en = $('#ei-on').checked;
+    if (en && series.charAt(4) !== 'M' && !confirmBox(`Ký hiệu ${series} không phải hóa đơn máy tính tiền (ký tự thứ 5 không phải M). Hóa đơn thường cần chữ ký số HSM. Vẫn dùng ký hiệu này?`)) return;
+    try {
+      const r = await Sync.fn('meinvoice', { action: 'series', series, templateNo, vat }); if (!r.ok) return alert(r.error);
+      DB.settings.ei = { on: en, mode, series }; save(); toast(en ? 'Đã bật hóa đơn điện tử' : 'Đã lưu (chưa bật)'); render();
+    } catch (x) { alert(x.message || x); }
+  }
+  async function view(id) {
+    const inv = DB.invoices.find(i => i.id === id); if (!inv || !inv.ei || !inv.ei.tx) return;
+    const w = window.open('', '_blank');
+    try { const r = await Sync.fn('meinvoice', { action: 'view', tx: inv.ei.tx }); if (r.ok) { if (w) w.location = r.link; else location.href = r.link; } else { if (w) w.close(); alert(r.error); } }
+    catch (x) { if (w) w.close(); alert(x.message || x); }
+  }
+  async function resend(id) {
+    const inv = DB.invoices.find(i => i.id === id); if (!inv) return;
+    if (!inv.ei) inv.ei = { st: 'wait', dev: devTag() }; else if (inv.ei.st !== 'ok') Object.assign(inv.ei, { st: 'wait', n: 0 });
+    save(); toast('Đang gửi hóa đơn điện tử…'); await enqueue(() => send(inv));
+    const c = DB.invoices.find(i => i.id === id); toast(c.ei.st === 'ok' ? 'Đã xuất hóa đơn điện tử' : 'Chưa xuất được: ' + c.ei.err); viewInvoice(id); render();
+  }
+  setInterval(() => { if (!document.hidden) run(); }, 30000);
+  window.addEventListener('online', () => run());
+  return { on, mark, run, afterSale, card, connect, twofa, saveCfg, view, resend, tag, queueHTML };
+})();
+window.EI = EI;
 
 /* ============ KHỞI ĐỘNG ============ */
 document.addEventListener('keydown', e => {
