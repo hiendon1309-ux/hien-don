@@ -1625,7 +1625,14 @@ const Sync = (() => {
   async function auth(kind, body) {
     const res = await fetch(S.url + '/auth/v1/' + kind, { method: 'POST', headers: { apikey: S.key, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const j = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(j.error_description || j.msg || j.message || ('Lỗi đăng nhập ' + res.status));
+    if (!res.ok) {
+      const m = j.error_description || j.msg || j.message || ('Lỗi đăng nhập ' + res.status), c = j.error_code || j.code || '';
+      if (c === 'invalid_credentials' || /invalid login credentials/i.test(m)) throw new Error('Sai email hoặc mật khẩu đồng bộ. Đây là email + mật khẩu đã dùng khi kết nối Đồng bộ trên máy đầu tiên (không phải mã PIN). Kiểm tra chữ hoa/thường, dấu cách; bấm “Hiện mật khẩu” để xem lại. Quên mật khẩu: trên máy đang kết nối, vào Cài đặt → Đồng bộ → “Đổi mật khẩu đồng bộ”.');
+      if (c === 'email_not_confirmed' || /not confirmed/i.test(m)) throw new Error('Email chưa được xác nhận. Mở hộp thư để xác nhận rồi thử lại.');
+      if (c === 'user_already_exists' || /already registered/i.test(m)) throw new Error('Email này đã có tài khoản. Bấm “Đăng nhập & kết nối” thay vì tạo mới.');
+      if (c === 'weak_password' || /password should be/i.test(m)) throw new Error('Mật khẩu quá ngắn hoặc quá yếu (cần ít nhất 6 ký tự).');
+      throw new Error(m);
+    }
     return j;
   }
   function setSession(j) { S.access = j.access_token; S.refresh = j.refresh_token; S.exp = Date.now() + (j.expires_in || 3600) * 1000; S.uid = j.user && j.user.id || S.uid; persist(); }
@@ -1728,7 +1735,7 @@ const Sync = (() => {
     return `<a id="sync-badge" class="sync" href="#cai-dat" title="${esc(status.msg)}"><span class="ico">${ic}</span>${n ? n + ' chờ gửi' : status.state === 'err' ? 'Lỗi đồng bộ' : status.state === 'off' ? 'Mất mạng' : 'Đã đồng bộ'}</a>`;
   }
   async function connect(signup) {
-    const url = $('#sy-url').value.trim().replace(/\/+$/, ''), key = $('#sy-key').value.trim(), email = $('#sy-email').value.trim(), pass = $('#sy-pass').value, tag = $('#sy-tag').value.trim().toUpperCase();
+    const url = $('#sy-url').value.trim().replace(/\/+$/, ''), key = $('#sy-key').value.trim(), email = $('#sy-email').value.trim().toLowerCase(), pass = $('#sy-pass').value, tag = $('#sy-tag').value.trim().toUpperCase();
     if (!/^https?:\/\//.test(url) || !key || !email || !pass) return alert('Điền đủ địa chỉ máy chủ, khóa, email và mật khẩu');
     if (tag && !/^[A-Z]{1,2}$/.test(tag)) return alert('Mã máy là 1–2 chữ cái (A, B, C…), mỗi máy một mã khác nhau. Để trống thì phần mềm tự chọn.');
     Object.assign(S, { url, key, email, tag, rev: 0, hashes: {} });
@@ -1772,17 +1779,26 @@ const Sync = (() => {
       <p>Đang kết nối tài khoản <b>${esc(S.email)}</b> · Máy <b>${esc(S.tag)}</b></p>
       <p class="small" id="sync-status">${esc(status.msg || (S.last ? 'Đồng bộ lần cuối ' + dtStr(S.last) : ''))}</p>
       <p class="small mut">${n ? n + ' thay đổi đang chờ gửi.' : 'Không có thay đổi chờ gửi.'} Tự đồng bộ mỗi 15 giây khi có mạng.</p>
-      <div class="row"><button class="btn pri" onclick="Sync.run()">Đồng bộ ngay</button><button class="btn bad" onclick="Sync.disconnect()">Ngắt kết nối máy này</button></div></div>`;
+      <div class="row"><button class="btn pri" onclick="Sync.run()">Đồng bộ ngay</button><button class="btn" onclick="Sync.changePass()">Đổi mật khẩu đồng bộ</button><button class="btn bad" onclick="Sync.disconnect()">Ngắt kết nối máy này</button></div></div>`;
     const baked = S.url === SYNC_DEFAULT.url && S.key === SYNC_DEFAULT.key;
     return `<div class="card" style="margin:20px 0 14px"><h2>Đồng bộ nhiều máy (iPad, điện thoại, máy tính)</h2>
       <p class="small mut">Máy chủ của cửa hàng đã được cài sẵn. Chỉ cần nhập <b>email và mật khẩu tài khoản cửa hàng</b> (làm 1 lần trên mỗi máy). Sau đó mọi người đăng nhập bằng tên đăng nhập + mã PIN như bình thường.</p>
       <details id="sy-adv"${baked ? '' : ' open'}><summary class="small mut" style="cursor:pointer">Máy chủ (nâng cao)</summary>
       <label class="f"><span>Địa chỉ máy chủ (Project URL)</span><input id="sy-url" class="in" placeholder="https://xxxx.supabase.co" value="${esc(S.url || '')}"></label>
       <label class="f"><span>Khóa công khai (anon / publishable key)</span><input id="sy-key" class="in" value="${esc(S.key || '')}"></label></details>
-      <div class="grid2"><label class="f"><span>Email tài khoản cửa hàng</span><input id="sy-email" class="in" type="email" autocomplete="username" value="${esc(S.email || '')}"></label>
-      <label class="f"><span>Mật khẩu</span><input id="sy-pass" class="in" type="password" autocomplete="current-password"></label></div>
+      <div class="grid2"><label class="f"><span>Email tài khoản cửa hàng</span><input id="sy-email" class="in" type="email" autocomplete="username" autocapitalize="off" spellcheck="false" value="${esc(S.email || '')}"></label>
+      <label class="f"><span>Mật khẩu</span><input id="sy-pass" class="in" type="password" autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false"></label></div>
+      <label class="small" style="display:block;margin:-4px 0 8px"><input type="checkbox" onchange="document.getElementById('sy-pass').type=this.checked?'text':'password'"> Hiện mật khẩu</label>
+      ${/Zalo|FBAN|FBAV|FB_IAB|Instagram|Messenger/i.test(navigator.userAgent) ? '<p class="small" style="color:var(--bad)"><b>Bạn đang mở trong Zalo/Facebook.</b> Trình duyệt trong Zalo có thể xóa dữ liệu của phần mềm. Hãy bấm ⋮ (góc trên) → <b>Mở bằng trình duyệt</b> (Chrome/Safari) rồi kết nối ở đó.</p>' : ''}
       <label class="f"><span>Mã máy (để trống: phần mềm tự chọn A, B, C… không trùng máy khác)</span><input id="sy-tag" class="in" style="max-width:120px" maxlength="2" placeholder="Tự chọn" value="${esc(S.tag || '')}"></label>
       <div class="row"><button class="btn pri" onclick="Sync.connect(false)">Đăng nhập & kết nối</button><button class="btn" onclick="Sync.connect(true)">Tạo tài khoản cửa hàng mới</button></div></div>`;
+  }
+  async function changePass() {
+    const a = prompt('Mật khẩu đồng bộ MỚI (ít nhất 6 ký tự). Các máy khác đang kết nối vẫn chạy bình thường; máy mới thì đăng nhập bằng mật khẩu mới này.');
+    if (a == null) return; if (a.length < 6) return alert('Mật khẩu cần ít nhất 6 ký tự');
+    if (prompt('Nhập lại mật khẩu mới') !== a) return alert('Hai lần nhập không giống nhau');
+    try { await api('/auth/v1/user', { method: 'PUT', body: JSON.stringify({ password: a }) }); alert('Đã đổi mật khẩu đồng bộ. Hãy ghi lại cẩn thận. Trên điện thoại/máy mới: nhập email ' + S.email + ' và mật khẩu mới.'); }
+    catch (e) { alert('Không đổi được mật khẩu: ' + (e.message || e)); }
   }
   async function fn(name, body) {
     if (!on()) throw new Error('Chưa bật Đồng bộ trên máy này');
@@ -1792,7 +1808,7 @@ const Sync = (() => {
   setInterval(() => { if (on() && !document.hidden) run(); }, 15000);
   window.addEventListener('online', () => run());
   document.addEventListener('visibilitychange', () => { if (!document.hidden) run(); });
-  return { run, schedule, badge, settingsCard, connect, disconnect, pending, pullOther, fn, on, _state: () => S };
+  return { run, schedule, badge, settingsCard, connect, disconnect, changePass, pending, pullOther, fn, on, _state: () => S };
 })();
 window.Sync = Sync;
 
