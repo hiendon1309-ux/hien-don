@@ -1755,10 +1755,12 @@ const Sync = (() => {
         // Cài đặt mặc định của máy mới KHÔNG được gửi lên đè cài đặt cửa hàng (tên, tên đăng nhập, tài khoản ngân hàng…): lấy từ mạng về.
         S.hashes = { 'settings/main': fnv(stable({ ...DB.settings })) };
         STORE.setItem(KEY, JSON.stringify(DB));
+        // Dữ liệu cửa hàng vừa tải về thay cho dữ liệu của máy: phải đăng nhập lại bằng tên đăng nhập + PIN của cửa hàng.
+        SESS.removeItem('akpos_user');
       }
       persist(); await run();
       if (status.state === 'err') throw new Error(status.msg);
-      render(); toast(cloudHas ? 'Đã tải dữ liệu cửa hàng về máy' : 'Đã đưa dữ liệu máy này lên mạng');
+      render(); toast(cloudHas ? 'Đã tải dữ liệu cửa hàng về máy. Đăng nhập bằng tên đăng nhập + mã PIN của cửa hàng.' : 'Đã đưa dữ liệu máy này lên mạng');
     } catch (e) { alert('Không kết nối được: ' + (e.message || e)); S.refresh = ''; persist(); render(); }
   }
   // Chọn mã máy chưa ai dùng (A, B, C…) dựa trên các máy đã từng gửi dữ liệu lên.

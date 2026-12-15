@@ -82,6 +82,8 @@ const eq = (a, b, m) => ok(a === b || Math.abs(a - b) < 1e-6, `${m} (được ${
     await go(p, 'cai-dat'); await p.evaluate(() => document.querySelector('#sy-adv').open = true); await p.fill('#sy-url', BASE); await p.fill('#sy-key', 'anon-key'); await p.fill('#sy-email', 'shop@anhkhoa.vn');
     await p.fill('#sy-pass', 'matkhau123'); await p.fill('#sy-tag', tag);
     await p.click(signup ? 'text=Tạo tài khoản cửa hàng mới' : 'text=Đăng nhập & kết nối'); await p.waitForTimeout(600);
+    p.askedLogin = await p.isVisible('#w-acct');
+    if (p.askedLogin) { await p.fill('#w-acct', await p.evaluate(() => DB.settings.login || DB.settings.name)); for (const pin of ['123456', '000000']) { if (!(await p.isVisible('#w-pin'))) break; await p.fill('#w-pin', pin); await p.press('#w-pin', 'Enter'); await p.waitForTimeout(200); } }
   }
   const sync = p => p.evaluate(() => Sync.run().then(() => Sync.run()));
   async function sell(p, prodName, kg) {
@@ -101,6 +103,7 @@ const eq = (a, b, m) => ok(a === b || Math.abs(a - b) < 1e-6, `${m} (được ${
   console.log('S02 Máy B đăng nhập, nhận dữ liệu');
   const B = await device('B');
   await connect(B, 'B', false);
+  ok(B.askedLogin, 'Tải dữ liệu cửa hàng về máy mới: bắt đăng nhập lại bằng tên đăng nhập + PIN của cửa hàng');
   eq(await B.db(() => DB.invoices.length), 1, 'Máy B thấy 1 hóa đơn');
   eq(await stock(B, 'TOM02'), 13, 'Máy B thấy tồn tôm sú 13');
   eq(await B.db(() => DB.products.length), 15, 'Không bị trùng hàng hóa');
