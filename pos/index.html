@@ -1798,7 +1798,7 @@ const Sync = (() => {
     if (a == null) return; if (a.length < 6) return alert('Mật khẩu cần ít nhất 6 ký tự');
     if (prompt('Nhập lại mật khẩu mới') !== a) return alert('Hai lần nhập không giống nhau');
     try { await api('/auth/v1/user', { method: 'PUT', body: JSON.stringify({ password: a }) }); alert('Đã đổi mật khẩu đồng bộ. Hãy ghi lại cẩn thận. Trên điện thoại/máy mới: nhập email ' + S.email + ' và mật khẩu mới.'); }
-    catch (e) { alert('Không đổi được mật khẩu: ' + (e.message || e)); }
+    catch (e) { const m = String(e.message || e); alert(/same_password/.test(m) ? 'Mật khẩu mới giống hệt mật khẩu đang dùng, nên không cần đổi. Nghĩa là mật khẩu bạn vừa gõ là ĐÚNG: dùng mật khẩu này (cùng email ' + S.email + ') để kết nối trên máy khác.' : /weak_password|at least/i.test(m) ? 'Mật khẩu quá yếu, hãy chọn mật khẩu dài hơn.' : 'Không đổi được mật khẩu: ' + m); }
   }
   async function fn(name, body) {
     if (!on()) throw new Error('Chưa bật Đồng bộ trên máy này');
