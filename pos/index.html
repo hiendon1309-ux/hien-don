@@ -574,14 +574,18 @@ const ORDER_FIELDS = ['cart', 'cust', 'discount', 'discPct', 'paid', 'method', '
 const blankOrder = (no = 1) => ({ cart: [], cust: '', discount: 0, discPct: false, paid: null, method: 'cash', note: '', buyer: null, no });
 // Số đơn cố định (Đơn 1, Đơn 2…): thanh toán đơn 1 thì đơn 2 vẫn là đơn 2.
 const tabNo = i => (i === POS.cur ? POS : POS.tabs[i]).no || i + 1;
-const nextTabNo = () => Math.max(0, ...POS.tabs.map((t, i) => tabNo(i))) + 1;
+// Đơn mới lấy số nhỏ nhất đang trống: đóng Đơn 1, Đơn 2 thì đơn mở tiếp theo lại là Đơn 1.
+const freeNo = used => { let n = 1; while (used.has(n)) n++; return n; };
+const nextTabNo = () => freeNo(new Set(POS.tabs.map((t, i) => tabNo(i))));
+// Chỉ còn một đơn và đơn đó trống: đưa về Đơn 1.
+function tidyTabNo() { if (POS.tabs.length === 1 && !POS.cart.length) { POS.no = 1; POS.tabs[0].no = 1; } }
 const snapOrder = () => JSON.parse(JSON.stringify(Object.fromEntries(ORDER_FIELDS.map(k => [k, POS[k]]))));
 function loadDrafts() {
   const d = DB.drafts;
   POS.tabs = d && d.tabs && d.tabs.length ? d.tabs : [blankOrder()];
   POS.cur = d && d.cur < POS.tabs.length ? d.cur : 0;
   POS.tabs.forEach((t, i) => { if (!t.no) t.no = i + 1; });
-  Object.assign(POS, JSON.parse(JSON.stringify(POS.tabs[POS.cur])));
+  Object.assign(POS, JSON.parse(JSON.stringify(POS.tabs[POS.cur]))); tidyTabNo();
 }
 function persistDrafts() { POS.tabs[POS.cur] = snapOrder(); DB.drafts = { tabs: POS.tabs, cur: POS.cur }; save(); }
 function switchTab(i) { POS.tabs[POS.cur] = snapOrder(); POS.cur = i; Object.assign(POS, JSON.parse(JSON.stringify(POS.tabs[i]))); drawCart(); }
@@ -591,7 +595,7 @@ function closeTab(i) {
   POS.tabs[POS.cur] = snapOrder();
   POS.tabs.splice(i, 1); if (!POS.tabs.length) POS.tabs.push(blankOrder(1));
   POS.cur = Math.min(i <= POS.cur ? Math.max(0, POS.cur - 1) : POS.cur, POS.tabs.length - 1);
-  Object.assign(POS, JSON.parse(JSON.stringify(POS.tabs[POS.cur]))); drawCart();
+  Object.assign(POS, JSON.parse(JSON.stringify(POS.tabs[POS.cur]))); tidyTabNo(); drawCart();
 }
 function tabLabel(t, i) { const c = partner(t.cust); return 'Đơn ' + (t.no || i + 1) + (c ? ' · ' + c.name : ''); }
 const isWholesale = cid => { const c = partner(cid); return !!(c && c.group === 'si'); };
@@ -804,9 +808,9 @@ const Voice = (() => {
   // Dựng kế hoạch: mỗi món thuộc đơn nào, đơn nào thanh toán.
   function build(t) {
     const r = VoiceParse.parseCmd(t, active(), UNITS_WEIGHT); rest = r.rest;
-    let cur = tabNo(POS.cur), next = nextTabNo(); const have = new Set(POS.tabs.map((x, i) => tabNo(i)));
+    let cur = tabNo(POS.cur); const have = new Set(POS.tabs.map((x, i) => tabNo(i)));
     steps = r.steps.map(st => {
-      if (st.k === 'order') { cur = st.neu ? next++ : st.no; const neu = !have.has(cur); have.add(cur); if (cur >= next) next = cur + 1; return { k: 'order', no: cur, neu }; }
+      if (st.k === 'order') { cur = st.neu ? freeNo(have) : st.no; const neu = !have.has(cur); have.add(cur); return { k: 'order', no: cur, neu }; }
       if (st.k === 'pay') { cur = st.no || cur; return { k: 'pay', no: cur, print: st.print, bank: st.bank }; }
       const l = st.line, p = prod(l.cands[0].id);
       const q = VoiceParse.toUnit(l.q, p.unit, UNITS_WEIGHT) ?? (l.q || UNITS_WEIGHT.includes(p.unit) ? null : 1);
@@ -1088,7 +1092,7 @@ function checkout(print) {
   save();
   resetPOS(); POS.open = false;
   if (POS.tabs.length > 1) { POS.tabs.splice(POS.cur, 1); POS.cur = Math.min(POS.cur, POS.tabs.length - 1); Object.assign(POS, JSON.parse(JSON.stringify(POS.tabs[POS.cur]))); }
-  else POS.no = 1;
+  tidyTabNo();
   persistDrafts();
   toast('Đã thanh toán ' + inv.code);
   render();

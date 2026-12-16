@@ -298,6 +298,8 @@ const eq = (a, b, m) => ok(Math.abs(a - b) < 1e-6, `${m} (được ${a}, cần $
   const b3 = await v.evaluate(() => DB.invoices[DB.invoices.length - 1]);
   ok(b3.items[0].name === 'Hàu sữa' && b3.method === 'bank', 'Thanh toán đơn 3 bằng chuyển khoản');
   await v.evaluate(() => closeModal());
+  const tn = await v.evaluate(() => { POS.tabs = [blankOrder(1)]; POS.cur = 0; Object.assign(POS, blankOrder(1)); newTab(); newTab(); const a = POS.tabs.map((t, i) => tabNo(i)).join(','); closeTab(0); closeTab(0); const b = POS.tabs.map((t, i) => tabNo(i)).join(','); newTab(); return [a, b, POS.tabs.map((t, i) => tabNo(i)).join(',')]; });
+  ok(JSON.stringify(tn) === '["1,2,3","1","1,2"]', 'Đóng Đơn 1, Đơn 2: đơn còn lại (trống) thành Đơn 1, mở thêm là Đơn 2 (' + JSON.stringify(tn) + ')');
   await v.evaluate(() => window.__say = '');
   await v.click('button:has-text("🎤 Nói")'); await v.waitForTimeout(300);
   ok((await v.textContent('.modal')).includes('Không nghe rõ'), 'Không nghe thấy gì: báo nói lại');
