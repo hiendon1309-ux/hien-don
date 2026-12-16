@@ -249,6 +249,35 @@ const eq = (a, b, m) => ok(Math.abs(a - b) < 1e-6, `${m} (được ${a}, cần $
   ok(t4.len === 2 && t4.the && t4.the.name === 'Tôm thẻ' && t4.the.price === 300000 && t4.the.cat === 'Tôm bơi', 'Máy đang dùng: tự thêm Tôm thẻ 300.000/kg vào nhóm Tôm bơi');
   eq(t4.su, 460000, 'Không đụng tới giá chủ cửa hàng đã sửa');
 
+  console.log('F17 Bán hàng bằng giọng nói');
+  const vc = await b.newContext({ viewport: { width: 1280, height: 800 } }); await seed(vc);
+  await vc.addInitScript(() => {
+    window.__say = '';
+    window.webkitSpeechRecognition = class { start() { setTimeout(() => { const said = window.__say; if (said) this.onresult({ results: [Object.assign([{ transcript: said }], { isFinal: true })] }); else this.onerror({ error: 'no-speech' }); this.onend(); }, 30); } stop() { } abort() { } };
+    window.SpeechRecognition = window.webkitSpeechRecognition;
+  });
+  const v = await vc.newPage(); v.on('pageerror', e => errs.push('voice: ' + e.message));
+  await v.goto(U); await v.click('text=Bắt đầu bán hàng');
+  const vp = await v.evaluate(() => { const r = VoiceParse.parse('cho anh tôm sú hai cân rưỡi, 5 lạng ngao trắng và mười con hàu sữa', DB.products, UNITS_WEIGHT); return r.lines.map(l => [l.cands[0].name, VoiceParse.toUnit(l.q, l.cands[0].unit, UNITS_WEIGHT)]); });
+  ok(JSON.stringify(vp) === JSON.stringify([['Tôm sú sống', 2.5], ['Ngao trắng', 0.5], ['Hàu sữa', 10]]), 'Hiểu câu: tôm sú 2,5 kg; 5 lạng ngao = 0,5 kg; 10 con hàu (' + JSON.stringify(vp) + ')');
+  eq(await v.evaluate(() => VoiceParse.toUnit(VoiceParse.parse('cua thịt 1 cân 2', DB.products).lines[0].q, 'kg', UNITS_WEIGHT)), 1.2, '“1 cân 2” = 1,2 kg');
+  await v.evaluate(() => window.__say = 'tôm sú hai cân rưỡi ngao trắng 3 cân');
+  await v.click('button:has-text("🎤 Nói")'); await v.waitForTimeout(300);
+  const c1 = await v.evaluate(() => POS.cart.map(l => [l.name, l.qty]));
+  ok(JSON.stringify(c1) === JSON.stringify([['Tôm sú sống', 2.5], ['Ngao trắng', 3]]), 'Nói rõ ràng: tự cho thẳng vào đơn (' + JSON.stringify(c1) + ')');
+  await v.evaluate(() => window.__say = 'ốc hương với 2 con tôm càng xanh');
+  await v.click('button:has-text("🎤 Nói")'); await v.waitForTimeout(300);
+  ok(await v.isVisible('#vc-rows'), 'Thiếu số cân: hiện bảng để kiểm tra trước khi thêm');
+  await v.click('text=Thêm vào đơn'); eq(await v.evaluate(() => POS.cart.length), 2, 'Chưa nhập số cân thì chưa thêm');
+  const qi = v.locator('#vc-rows input'); await qi.nth(0).fill('1,2'); await qi.nth(1).fill('0,8');
+  await v.click('text=Thêm vào đơn'); await v.waitForTimeout(100);
+  const c2 = await v.evaluate(() => POS.cart.slice(2).map(l => [l.name, l.qty]));
+  ok(JSON.stringify(c2) === JSON.stringify([['Ốc hương', 1.2], ['Tôm càng xanh', 0.8]]), 'Sửa số cân trong bảng rồi thêm vào đơn (' + JSON.stringify(c2) + ')');
+  await v.evaluate(() => window.__say = '');
+  await v.click('button:has-text("🎤 Nói")'); await v.waitForTimeout(300);
+  ok((await v.textContent('.modal')).includes('Không nghe rõ'), 'Không nghe thấy gì: báo nói lại');
+  await vc.close();
+
   ok(errs.length === 0, 'Không có lỗi JavaScript' + (errs.length ? ': ' + errs.join(' | ') : ''));
   console.log(`\nKết quả: ${pass} đạt, ${fail} lỗi`);
   await b.close(); srv.close(); process.exit(fail ? 1 : 0);

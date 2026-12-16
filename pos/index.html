@@ -601,12 +601,212 @@ function setCust(cid) {
   POS.paid = null; drawCart();
 }
 
+// Bán hàng bằng giọng nói: hiểu câu kiểu "tôm sú hai cân rưỡi, ngao trắng 3 cân, 2 lọ sốt me".
+// Phần phân tích câu (parse) không phụ thuộc trình duyệt để kiểm thử bằng Node.
+(function (root) {
+  const N = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd');
+  const DIG = { khong: 0, mot: 1, mots: 1, hai: 2, ba: 3, bon: 4, tu: 4, nam: 5, lam: 5, sau: 6, bay: 7, tam: 8, chin: 9 };
+  // Đơn vị nói ra -> { k: 'w' (khối lượng, đổi ra kg) | 'n' (đếm), f: hệ số ra kg }
+  const UNIT = { kg: { k: 'w', f: 1 }, ki: { k: 'w', f: 1 }, kilo: { k: 'w', f: 1 }, kilogam: { k: 'w', f: 1 }, ky: { k: 'w', f: 1 }, can: { k: 'w', f: 1 },
+    lang: { k: 'w', f: 0.1 }, gam: { k: 'w', f: 0.001 }, gram: { k: 'w', f: 0.001 }, g: { k: 'w', f: 0.001 }, gr: { k: 'w', f: 0.001 } };
+  const SAY = { can: 'cân', lang: 'lạng', ki: 'kí', ky: 'kí', goi: 'gói', lo: 'lọ', cai: 'cái', hop: 'hộp', tui: 'túi', phan: 'phần', dia: 'đĩa', suat: 'suất', hu: 'hũ', bich: 'bịch', thung: 'thùng', nua: 'nửa' };
+  const DW = { mot: 'một', bon: 'bốn', tu: 'tư', nam: 'năm', lam: 'lăm', sau: 'sáu', bay: 'bảy', tam: 'tám', chin: 'chín', muoi: 'mươi', tram: 'trăm', ruoi: 'rưỡi', khong: 'không', phay: 'phẩy', linh: 'linh', le: 'lẻ' };
+  const COUNT = ['con', 'cai', 'goi', 'lo', 'chai', 'hop', 'tui', 'phan', 'dia', 'suat', 'hu', 'vi', 'khay', 'bich', 'thung'];
+  const FILL = new Set(['lay', 'cho', 'va', 'voi', 'them', 'nua', 'roi', 'a', 'nhe', 'nha', 'em', 'anh', 'chi', 'ban', 'mua', 'oi', 'thi', 'la', 'con', 'gia', 'de']);
+  const toks = s => N(s).replace(/(\d)([a-z])/g, '$1 $2').replace(/([a-z])(\d)/g, '$1 $2').replace(/(\d),(\d)/g, '$1.$2')
+    .replace(/[^a-z0-9.]+/g, ' ').trim().split(/\s+/).filter(Boolean).map(t => t.replace(/^\.+|\.+$/g, '')).filter(Boolean);
+  const isNumTok = t => /^\d+(\.\d+)?$/.test(t) || t in DIG || t === 'muoi' || t === 'tram' || t === 'nua' || t === 'ruoi';
+  const nameToks = name => toks(String(name).replace(/\([^)]*\)/g, ' '));
+
+  // Đọc một số (chữ hoặc số) từ vị trí i. Trả về { v, j } hoặc null.
+  function readNum(t, i) {
+    let v = null, j = i, unitDigit = false;
+    for (; j < t.length; j++) {
+      const w = t[j];
+      if (/^\d+(\.\d+)?$/.test(w)) { if (v !== null) break; v = parseFloat(w); continue; }
+      if (w in DIG) { if (v === null) v = DIG[w]; else if (unitDigit) { v += DIG[w]; unitDigit = false; } else break; continue; }
+      if (w === 'muoi') { v = v === null ? 10 : v * 10; unitDigit = true; continue; }
+      if (w === 'tram') { v = (v === null ? 1 : v) * 100; unitDigit = true; continue; }
+      if ((w === 'linh' || w === 'le') && v !== null && v % 100 === 0) { unitDigit = true; continue; }
+      break;
+    }
+    if (v === null) return null;
+    // "hai phẩy năm" -> 2.5
+    if (t[j] === 'phay' && j + 1 < t.length) { const d = t[j + 1]; const x = /^\d+$/.test(d) ? d : (d in DIG ? String(DIG[d]) : null); if (x !== null) { v = parseFloat(v + '.' + x); j += 2; } }
+    return { v, j };
+  }
+  // Đọc các số lượng trong một đoạn chữ (không phải tên hàng).
+  function quantities(t) {
+    const out = [];
+    for (let i = 0; i < t.length;) {
+      if (t[i] === 'nua' && UNIT[t[i + 1]]) { const u = UNIT[t[i + 1]]; out.push({ v: 0.5 * u.f, k: 'w', said: 'nửa ' + (SAY[t[i + 1]] || t[i + 1]) }); i += 2; continue; }
+      const n = readNum(t, i);
+      if (!n) { i++; continue; }
+      let v = n.v, j = n.j, k = null, said = String(n.v).replace('.', ',');
+      const w = t[j];
+      if (UNIT[w]) {
+        const u = UNIT[w]; k = 'w'; v *= u.f; said += ' ' + w; j++;
+        if (t[j] === 'ruoi') { v += 0.5 * u.f; j++; said += ' rưỡi'; }
+        else if (u.f === 1) { // "1 cân 2", "2 cân 3 lạng", "1 cân 200 gam"
+          const m = readNum(t, j);
+          if (m) {
+            if (t[m.j] === 'lang') { v += m.v * 0.1; j = m.j + 1; }
+            else if (t[m.j] === 'gam' || t[m.j] === 'gram' || t[m.j] === 'g') { v += m.v * 0.001; j = m.j + 1; }
+            else if (m.v < 10 && Number.isInteger(m.v) && !UNIT[t[m.j]] && !COUNT.includes(t[m.j])) { v += m.v / 10; j = m.j; }
+          }
+        }
+      } else if (COUNT.includes(w)) { k = 'n'; said += ' ' + w; j++; if (t[j] === 'ruoi') { v += 0.5; j++; } }
+      else if (t[j] === 'ruoi') { v += 0.5; j++; said += ' rưỡi'; }
+      out.push({ v: Math.round(v * 1000) / 1000, k, said: t.slice(i, j).map(x => SAY[x] || DW[x] || x).join(' '), unit: w });
+      i = j;
+    }
+    return out;
+  }
+  // Tìm tên hàng trong câu: so khớp lần lượt các từ của tên (cho phép bỏ qua từ giữa), từ đầu tiên phải trùng.
+  function parse(text, products, weightUnits) {
+    const t = toks(text), P = products.map(p => ({ p, n: nameToks(p.name) })).filter(x => x.n.length);
+    const hits = [];
+    for (let i = 0; i < t.length;) {
+      let best = [], bs = 0, bl = 0;
+      for (const x of P) {
+        if (x.n[0] !== t[i]) continue;
+        let a = 1, b = 1, last = i + 1;
+        while (a < x.n.length && b < 6 && i + b < t.length) {
+          const k = x.n.indexOf(t[i + b], a);
+          if (k < 0) break;
+          a = k + 1; b++; last = i + b;
+        }
+        const sc = b; // số từ khớp
+        if (sc > bs || (sc === bs && last > bl)) { best = [x]; bs = sc; bl = last; } else if (sc === bs && last === bl) best.push(x);
+      }
+      if (!best.length) { i++; continue; }
+      // Khớp đủ cả tên thì ưu tiên; còn lại ưu tiên tên ngắn hơn.
+      best.sort((a, b) => (a.n.length === bs ? 0 : 1) - (b.n.length === bs ? 0 : 1) || a.n.length - b.n.length || a.p.name.localeCompare(b.p.name));
+      hits.push({ i, j: bl, cands: best.map(x => x.p), exact: (best.length === 1 && (bs >= 2 || best[0].n.length === bs)) || (best[0].n.length === bs && best[1].n.length !== bs) });
+      i = bl;
+    }
+    // Gán số lượng theo thứ tự nói: số nói sau tên thuộc món vừa nói ("tôm sú 2 cân"),
+    // số nói khi chưa có món nào đang chờ thì thuộc món nói tiếp theo ("2 cân tôm sú").
+    const lines = []; let wait = null, pend = null, pos = 0;
+    const take = seg => { for (const q of quantities(seg)) { if (wait && !wait.q) { wait.q = q; wait = null; } else pend = q; } };
+    hits.forEach(h => {
+      take(t.slice(pos, h.i)); pos = h.j;
+      const l = { cands: h.cands, exact: h.exact, q: pend, heard: t.slice(h.i, h.j).join(' ') }; pend = null;
+      lines.push(l); wait = l.q ? null : l;
+    });
+    take(t.slice(pos));
+    // Số lượng theo cân thì ưu tiên mặt hàng bán theo cân (và ngược lại).
+    lines.forEach(l => {
+      if (weightUnits && l.q) { const ok = c => toUnit(l.q, c.unit, weightUnits) !== null; const a = l.cands.filter(ok); if (a.length && !ok(l.cands[0])) { l.cands = [...a, ...l.cands.filter(c => !ok(c))]; l.exact = false; } }
+      l.pid = l.cands[0].id;
+    });
+    const known = new Set(); hits.forEach(h => { for (let x = h.i; x < h.j; x++) known.add(x); });
+    // Từ không hiểu (bỏ qua số, đơn vị, từ đệm) để báo lại người bán.
+    const rest = t.filter((w, x) => !known.has(x) && !isNumTok(w) && !SAY[w] && !UNIT[w] && !COUNT.includes(w) && !FILL.has(w) && w !== 'phay' && w !== 'linh' && w !== 'le');
+    return { lines, rest };
+  }
+  // Đổi số lượng nói ra sang đơn vị của mặt hàng. Trả về số hoặc null (cần nhập tay).
+  function toUnit(q, unit, weightUnits) {
+    if (!q) return null;
+    const isW = weightUnits.includes(unit);
+    if (q.k === 'w') { if (!isW) return null; return Math.round(q.v * ({ kg: 1, 'lạng': 10, g: 1000 }[unit] || 1) * 1000) / 1000; }
+    if (q.k === 'n' && isW) return null; // "2 con" cho hàng bán theo kg: phải cân
+    return q.v;
+  }
+  root.VoiceParse = { parse, toUnit, toks, quantities };
+})(window);
+
+// ---- Giao diện bán hàng bằng giọng nói ----
+const Voice = (() => {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let rec = null, text = '', rows = [], rest = [];
+  const active = () => DB.products.filter(p => p.active !== false);
+  function start() {
+    if (!SR) return review('', 'Trình duyệt này chưa hỗ trợ nhận giọng nói trực tiếp. Bấm vào ô dưới rồi bấm nút 🎤 trên bàn phím điện thoại để nói, hoặc mở bằng Chrome.');
+    try { if (rec) rec.abort(); } catch (e) { }
+    text = ''; rec = new SR(); rec.lang = 'vi-VN'; rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 1;
+    let fin = '', err = '';
+    rec.onresult = e => {
+      let live = ''; fin = '';
+      for (let i = 0; i < e.results.length; i++) { const r = e.results[i]; if (r.isFinal) fin += r[0].transcript + ' '; else live += r[0].transcript; }
+      text = (fin + live).trim(); const el = document.getElementById('vc-live'); if (el) el.textContent = text || '…';
+    };
+    rec.onerror = e => { err = e.error; };
+    rec.onend = () => {
+      rec = null; if (!document.getElementById('vc-live')) return; // đã bấm Hủy
+      if (text) return done(text);
+      const msg = { 'not-allowed': 'Chưa cho phép dùng micro. Bấm biểu tượng ổ khóa cạnh địa chỉ trang → cho phép Micro, rồi thử lại.', 'service-not-allowed': 'Chưa cho phép dùng micro. Bấm biểu tượng ổ khóa cạnh địa chỉ trang → cho phép Micro, rồi thử lại.', network: 'Nhận giọng nói cần có mạng Internet.', 'audio-capture': 'Không tìm thấy micro trên máy này.' }[err];
+      review('', msg || 'Không nghe rõ. Bấm “🎤 Nói lại” và nói gần micro hơn, ví dụ: “tôm sú hai cân rưỡi, ngao trắng ba cân”.');
+    };
+    modal('🎤 Đang nghe…', `<p class="mut small">Nói tên hàng và số lượng, ví dụ: <i>“tôm sú hai cân rưỡi, ngao trắng ba cân, hai lọ sốt me”</i>. Nói xong dừng lại một chút.</p>
+      <div id="vc-live" style="font-size:22px;min-height:70px;padding:12px;border-radius:10px;background:var(--bg2,#f1f5f9)">…</div>`,
+      `<button class="btn" onclick="Voice.cancel()">Hủy</button><button class="btn pri big" onclick="Voice.stop()">Xong</button>`);
+    try { rec.start(); } catch (e) { review('', 'Không bật được micro: ' + (e.message || e)); }
+  }
+  function stop() { if (rec) try { rec.stop(); } catch (e) { } }
+  function cancel() { const r = rec; rec = null; closeModal(); if (r) try { r.abort(); } catch (e) { } }
+  function parse(t) {
+    const r = VoiceParse.parse(t, active(), UNITS_WEIGHT); rest = r.rest;
+    rows = r.lines.map(l => { const p = prod(l.pid); return { pid: l.pid, cands: l.cands.map(c => c.id), q: VoiceParse.toUnit(l.q, p.unit, UNITS_WEIGHT) ?? (l.q || UNITS_WEIGHT.includes(p.unit) ? null : 1), said: l.q ? l.q.said : '', heard: l.heard, exact: l.exact }; });
+  }
+  // Nghe rõ hết (đúng tên, có số lượng, không có chữ lạ) thì cho thẳng vào đơn; còn lại hiện bảng để sửa.
+  function done(t) {
+    parse(t);
+    if (rows.length && !rest.length && rows.every(r => r.exact && r.q > 0)) {
+      closeModal(); add(true); return;
+    }
+    review(t);
+  }
+  function review(t, note) {
+    if (t !== undefined) { text = t; parse(t); }
+    modal('🎤 Bán bằng giọng nói', `${note ? `<p class="small" style="color:var(--bad)">${esc(note)}</p>` : ''}
+      <label class="f"><span>Câu đã nghe (sửa được)</span><textarea id="vc-text" class="in" rows="2" oninput="Voice.retype(this.value)" placeholder="Ví dụ: tôm sú 2 cân rưỡi, ngao trắng 3 cân">${esc(text)}</textarea></label>
+      <div id="vc-rows">${rowsHTML()}</div>`,
+      `<button class="btn" onclick="Voice.start()">🎤 Nói lại</button><span class="sp"></span><button class="btn" onclick="closeModal()">Hủy</button><button class="btn pri big" onclick="Voice.add()">Thêm vào đơn</button>`, { wide: true });
+  }
+  function rowsHTML() {
+    if (!rows.length) return `<p class="mut">${text ? 'Chưa nhận ra tên hàng nào. Hãy nói đúng tên như trên bảng hàng.' : ''}</p>`;
+    const others = active().slice().sort((a, b) => a.name.localeCompare(b.name, 'vi'));
+    return rows.map((r, i) => {
+      const p = prod(r.pid), price = priceFor(p, POS.cust);
+      const opts = [...r.cands.map(prod), null, ...others.filter(x => !r.cands.includes(x.id))].map(x => x ? `<option value="${x.id}" ${x.id === r.pid ? 'selected' : ''}>${esc(x.name)}</option>` : '<option disabled>──────</option>').join('');
+      const note = r.q == null ? `<div class="small" style="color:var(--bad)">${r.said ? 'Nghe “' + esc(r.said) + '”: ' : ''}hãy nhập số ${esc(p.unit)}</div>` : r.said ? `<div class="small mut">Nghe: “${esc(r.said)}”</div>` : '';
+      return `<div style="border:1px solid var(--line,#e2e8f0);border-radius:10px;padding:8px;margin-bottom:8px">
+        <select class="in" style="width:100%${r.exact ? '' : ';border-color:#d97706'}" onchange="Voice.set(${i},'pid',this.value)">${opts}</select>${r.exact ? '' : '<div class="small" style="color:#d97706">Kiểm tra lại tên hàng</div>'}
+        <div class="row" style="margin-top:6px;align-items:center;gap:8px"><input class="in" style="width:100px;text-align:right;font-size:18px" inputmode="decimal" value="${r.q == null ? '' : String(r.q).replace('.', ',')}" oninput="Voice.set(${i},'q',this.value)"><span>${esc(p.unit)} × ${money(price)}</span>
+        <span class="sp"></span><b id="vc-t${i}">${r.q ? money(r.q * price) : ''}</b><button class="btn sm bad" onclick="Voice.del(${i})" title="Bỏ món này">✕</button></div>${note}</div>`;
+    }).join('') + (rest.length ? `<p class="small mut">Không hiểu: “${esc(rest.join(' '))}”</p>` : '');
+  }
+  function draw() { const b = document.getElementById('vc-rows'); if (b) b.innerHTML = rowsHTML(); }
+  let tm = null;
+  function retype(v) { text = v; clearTimeout(tm); tm = setTimeout(() => { parse(v); draw(); }, 250); }
+  function set(i, k, v) {
+    const r = rows[i]; if (!r) return;
+    if (k === 'pid') { r.pid = v; r.exact = true; draw(); return; }
+    r.q = String(v).trim() === '' ? null : numQ(v);
+    const c = document.getElementById('vc-t' + i); if (c) c.textContent = r.q ? money(r.q * priceFor(prod(r.pid), POS.cust)) : '';
+  }
+  function del(i) { rows.splice(i, 1); draw(); }
+  function add(auto) {
+    const miss = rows.find(r => !(r.q > 0));
+    if (miss) return toast('Nhập số lượng cho ' + prod(miss.pid).name);
+    if (!rows.length) return toast('Chưa có hàng nào');
+    rows.forEach(r => addToCart(r.pid, r.q));
+    if (!auto) closeModal();
+    toast('Đã thêm: ' + rows.map(r => prod(r.pid).name.replace(/\s*\(.*\)/, '') + ' ' + qty(r.q) + ' ' + prod(r.pid).unit).join(', '));
+    rows = [];
+  }
+  return { start, stop, cancel, review, retype, set, del, add, supported: !!SR };
+})();
+window.Voice = Voice;
+
 VIEWS['ban-hang'] = function () {
   const cats = [...new Set(DB.products.filter(p => p.active !== false).map(p => p.cat).filter(Boolean))];
   return `<div class="pos">
     <div class="pos-l">
       <div class="row">
         <input id="pos-q" class="in" style="flex:1" placeholder="🔍 Tìm tên, mã hàng hoặc quét mã vạch (Enter)" value="${esc(POS.q)}" oninput="POS.q=this.value;drawGrid()" onkeydown="posSearchKey(event)" autocomplete="off">
+        <button class="btn" onclick="Voice.start()" title="Bán bằng giọng nói: bấm rồi nói tên hàng và số lượng">🎤 Nói</button>
         ${isOwner() ? '<button class="btn hide-m" onclick="editProduct()">+ Hàng mới</button>' : ''}
       </div>
       <div class="chips" id="pos-jump">${posGroups(posList()).map((g, i) => `<button class="chip" onclick="jumpGroup(${i})">${esc(g[0])}</button>`).join('')}</div>
