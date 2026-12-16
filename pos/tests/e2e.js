@@ -293,7 +293,10 @@ const eq = (a, b, m) => ok(Math.abs(a - b) < 1e-6, `${m} (được ${a}, cần $
   await v.waitForTimeout(3300);
   const af = await v.evaluate(() => ({ n: DB.invoices.length, last: DB.invoices[DB.invoices.length - 1].items.map(l => l.name + ' ' + l.qty).join(','), tabs: POS.tabs.map((t, i) => tabNo(i)) }));
   ok(af.n === vInv + 1 && af.last === 'Ngao trắng 0.5' && JSON.stringify(af.tabs) === '[2,3]', 'Thanh toán đúng đơn 1; Đơn 2, Đơn 3 giữ nguyên số (' + JSON.stringify(af) + ')');
-  await v.evaluate(() => window.__say = 'thanh toán đơn 3 chuyển khoản');
+  await v.evaluate(() => window.__say = 'thanh toán đơn 7');
+  await v.click('button:has-text("🎤 Nói")'); await v.waitForTimeout(300); await v.click('#vc-go'); await v.waitForTimeout(200);
+  ok(await v.evaluate(() => !POS.tabs.some((x, i) => tabNo(i) === 7)) && (await v.evaluate(() => [...document.querySelectorAll('.toast')].map(t => t.textContent).join('|'))).includes('đơn 7 không có'), 'Thanh toán đơn không tồn tại: báo rõ, không mở đơn trống');
+  await v.evaluate(() => window.__say = 'thanh toán đơn hàng số ba chuyển khoản');
   await v.click('button:has-text("🎤 Nói")'); await v.waitForTimeout(300); await v.click('#vc-go'); await v.waitForTimeout(300);
   const b3 = await v.evaluate(() => DB.invoices[DB.invoices.length - 1]);
   ok(b3.items[0].name === 'Hàu sữa' && b3.method === 'bank', 'Thanh toán đơn 3 bằng chuyển khoản');

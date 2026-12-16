@@ -349,7 +349,7 @@ const partner = id => DB.partners.find(p => p.id === id);
 const customers = () => DB.partners.filter(p => p.type === 'kh');
 const suppliers = () => DB.partners.filter(p => p.type === 'ncc');
 const METHODS = { cash: 'Tiền mặt', bank: 'Chuyển khoản', card: 'Thẻ' };
-function toast(m) { const t = document.createElement('div'); t.className = 'toast'; t.textContent = m; document.body.appendChild(t); setTimeout(() => t.remove(), 2200); }
+function toast(m, ms) { const t = document.createElement('div'); t.className = 'toast'; t.textContent = m; document.body.appendChild(t); setTimeout(() => t.remove(), ms || 2200); }
 
 function modal(title, body, foot, opts = {}) {
   const root = $('#modal-root');
@@ -728,7 +728,7 @@ function setCust(cid) {
   // Trả về danh sách bước: { k: 'order', no | neu } | { k: 'item', line } | { k: 'pay', no, print, bank }.
   function parseCmd(text, products, weightUnits) {
     const t = toks(text), steps = [], rest = []; let buf = [], last = null;
-    const numAt = j => { if (t[j] === 'so') j++; const n = readNum(t, j); return n && Number.isInteger(n.v) && n.v > 0 && n.v < 100 ? n : null; };
+    const numAt = j => { if (t[j] === 'hang') j++; if (t[j] === 'so') j++; const n = readNum(t, j); return n && Number.isInteger(n.v) && n.v > 0 && n.v < 100 ? n : null; };
     const flush = () => {
       if (!buf.length) return;
       const r = parse(buf.join(' '), products, weightUnits);
@@ -743,9 +743,10 @@ function setCust(cid) {
         for (let n = 0; n < 8 && j < t.length; n++) {
           if (t[j] === 'va' || t[j] === 'roi' || t[j] === 'co' || t[j] === 'cho' || t[j] === 'luon') { j++; continue; }
           if (t[j] === 'in') { st.print = true; j++; continue; }
-          if (t[j] === 'hoa' && t[j + 1] === 'don') { j += 2; continue; }
+          if (t[j] === 'hoa' && t[j + 1] === 'don') { if (numAt(j + 2)) { const n2 = numAt(j + 2); st.no = n2.v; j = n2.j; } else j += 2; continue; }
           if (t[j] === 'chuyen' && t[j + 1] === 'khoan') { st.bank = true; j += 2; continue; }
           if (t[j] === 'tien' && t[j + 1] === 'mat') { j += 2; continue; }
+          if (t[j] === 'cho' || t[j] === 'giup' || t[j] === 'nhe' || t[j] === 'nha') { j++; continue; }
           if (t[j] === 'don' && numAt(j + 1)) { const n2 = numAt(j + 1); st.no = n2.v; j = n2.j; continue; }
           break;
         }
@@ -760,7 +761,9 @@ function setCust(cid) {
       buf.push(w); i++;
     }
     flush();
-    return { steps, rest };
+    // Bỏ lệnh thanh toán nói lặp lại (một số máy Android trả về câu bị lặp).
+    const out = steps.filter((st, i) => !(st.k === 'pay' && steps.slice(0, i).some(x => x.k === 'pay' && x.no === st.no && x.no !== null)));
+    return { steps: out, rest };
   }
   root.VoiceParse = { parse, parseCmd, toUnit, toks, quantities };
 })(window);
@@ -877,19 +880,20 @@ const Voice = (() => {
     if (miss) return toast('Nhập số lượng cho ' + prod(miss.pid).name);
     if (!steps.length) return toast('Chưa có hàng hay lệnh nào');
     closeModal();
-    const added = [], paid = [];
+    const added = [], paid = [], fail = [];
     for (const s of steps) {
       if (s.k === 'order') goto(s.no);
       else if (s.k === 'item') { goto(s.ord); addToCart(s.pid, s.q); added.push(prod(s.pid).name.replace(/\s*\(.*\)/, '') + ' ' + qty(s.q) + ' ' + prod(s.pid).unit + (steps.some(x => x.k !== 'item') ? ' (đơn ' + s.ord + ')' : '')); }
       else if (s.k === 'pay') {
+        if (!POS.tabs.some((x, k) => tabNo(k) === s.no)) { fail.push('đơn ' + s.no + ' không có'); continue; }
         goto(s.no);
-        if (!POS.cart.length) { toast('Đơn ' + s.no + ' chưa có hàng'); continue; }
+        if (!POS.cart.length) { fail.push('đơn ' + s.no + ' chưa có hàng'); continue; }
         if (s.bank) POS.method = 'bank';
         checkout(s.print); paid.push(s.no);
       }
     }
     steps = [];
-    setTimeout(() => toast([added.length ? 'Đã thêm: ' + added.join(', ') : '', paid.length ? 'Đã thanh toán đơn ' + paid.join(', ') : ''].filter(Boolean).join(' · ')), 50);
+    setTimeout(() => toast([added.length ? 'Đã thêm: ' + added.join(', ') : '', paid.length ? '✅ Đã thanh toán đơn ' + paid.join(', ') : '', fail.length ? '⚠️ Không thanh toán được: ' + fail.join(', ') : ''].filter(Boolean).join(' · '), 4500), 50);
   }
   return { start, stop, cancel, review, retype, set, del, exec, supported: !!SR };
 })();
