@@ -570,26 +570,30 @@ const VIEWS = {};
 
 /* ============ BÁN HÀNG ============ */
 const POS = { q: '', cat: '', cart: [], cust: '', discount: 0, discPct: false, paid: null, method: 'cash', note: '', open: false, tabs: [], cur: 0 };
-const ORDER_FIELDS = ['cart', 'cust', 'discount', 'discPct', 'paid', 'method', 'note', 'buyer'];
-const blankOrder = () => ({ cart: [], cust: '', discount: 0, discPct: false, paid: null, method: 'cash', note: '', buyer: null });
+const ORDER_FIELDS = ['cart', 'cust', 'discount', 'discPct', 'paid', 'method', 'note', 'buyer', 'no'];
+const blankOrder = (no = 1) => ({ cart: [], cust: '', discount: 0, discPct: false, paid: null, method: 'cash', note: '', buyer: null, no });
+// Số đơn cố định (Đơn 1, Đơn 2…): thanh toán đơn 1 thì đơn 2 vẫn là đơn 2.
+const tabNo = i => (i === POS.cur ? POS : POS.tabs[i]).no || i + 1;
+const nextTabNo = () => Math.max(0, ...POS.tabs.map((t, i) => tabNo(i))) + 1;
 const snapOrder = () => JSON.parse(JSON.stringify(Object.fromEntries(ORDER_FIELDS.map(k => [k, POS[k]]))));
 function loadDrafts() {
   const d = DB.drafts;
   POS.tabs = d && d.tabs && d.tabs.length ? d.tabs : [blankOrder()];
   POS.cur = d && d.cur < POS.tabs.length ? d.cur : 0;
+  POS.tabs.forEach((t, i) => { if (!t.no) t.no = i + 1; });
   Object.assign(POS, JSON.parse(JSON.stringify(POS.tabs[POS.cur])));
 }
 function persistDrafts() { POS.tabs[POS.cur] = snapOrder(); DB.drafts = { tabs: POS.tabs, cur: POS.cur }; save(); }
 function switchTab(i) { POS.tabs[POS.cur] = snapOrder(); POS.cur = i; Object.assign(POS, JSON.parse(JSON.stringify(POS.tabs[i]))); drawCart(); }
-function newTab() { POS.tabs[POS.cur] = snapOrder(); POS.tabs.push(blankOrder()); switchTab(POS.tabs.length - 1); }
+function newTab(no) { POS.tabs[POS.cur] = snapOrder(); POS.tabs.push(blankOrder(no || nextTabNo())); switchTab(POS.tabs.length - 1); }
 function closeTab(i) {
   if (POS.tabs[i].cart.length && !confirmBox('Đóng đơn này? Hàng trong đơn sẽ bị xóa.')) return;
   POS.tabs[POS.cur] = snapOrder();
-  POS.tabs.splice(i, 1); if (!POS.tabs.length) POS.tabs.push(blankOrder());
+  POS.tabs.splice(i, 1); if (!POS.tabs.length) POS.tabs.push(blankOrder(1));
   POS.cur = Math.min(i <= POS.cur ? Math.max(0, POS.cur - 1) : POS.cur, POS.tabs.length - 1);
   Object.assign(POS, JSON.parse(JSON.stringify(POS.tabs[POS.cur]))); drawCart();
 }
-function tabLabel(t, i) { const c = partner(t.cust); return c ? c.name : 'Đơn ' + (i + 1); }
+function tabLabel(t, i) { const c = partner(t.cust); return 'Đơn ' + (t.no || i + 1) + (c ? ' · ' + c.name : ''); }
 const isWholesale = cid => { const c = partner(cid); return !!(c && c.group === 'si'); };
 const priceFor = (p, cid) => isWholesale(cid) && p.price2 > 0 ? p.price2 : p.price;
 function setCust(cid) {
@@ -713,90 +717,174 @@ function setCust(cid) {
     if (q.k === 'n' && isW) return null; // "2 con" cho hàng bán theo kg: phải cân
     return q.v;
   }
-  root.VoiceParse = { parse, toUnit, toks, quantities };
+  // Câu có lệnh: "đơn 1 tôm thẻ nửa cân, đơn 2 một cân, thanh toán đơn 1, thanh toán và in đơn 2 chuyển khoản".
+  // Trả về danh sách bước: { k: 'order', no | neu } | { k: 'item', line } | { k: 'pay', no, print, bank }.
+  function parseCmd(text, products, weightUnits) {
+    const t = toks(text), steps = [], rest = []; let buf = [], last = null;
+    const numAt = j => { if (t[j] === 'so') j++; const n = readNum(t, j); return n && Number.isInteger(n.v) && n.v > 0 && n.v < 100 ? n : null; };
+    const flush = () => {
+      if (!buf.length) return;
+      const r = parse(buf.join(' '), products, weightUnits);
+      if (r.lines.length) { r.lines.forEach(l => steps.push({ k: 'item', line: l })); last = r.lines[r.lines.length - 1]; }
+      else { const q = quantities(buf); if (q.length && last) steps.push({ k: 'item', line: { ...last, q: q[0], again: true } }); } // "đơn 2 một cân": cùng món vừa nói
+      rest.push(...r.rest); buf = [];
+    };
+    for (let i = 0; i < t.length;) {
+      const w = t[i], w2 = t[i + 1];
+      if ((w === 'thanh' && w2 === 'toan') || (w === 'tinh' && w2 === 'tien')) {
+        flush(); const st = { k: 'pay', no: null, print: false, bank: false }; let j = i + 2;
+        for (let n = 0; n < 8 && j < t.length; n++) {
+          if (t[j] === 'va' || t[j] === 'roi' || t[j] === 'co' || t[j] === 'cho' || t[j] === 'luon') { j++; continue; }
+          if (t[j] === 'in') { st.print = true; j++; continue; }
+          if (t[j] === 'hoa' && t[j + 1] === 'don') { j += 2; continue; }
+          if (t[j] === 'chuyen' && t[j + 1] === 'khoan') { st.bank = true; j += 2; continue; }
+          if (t[j] === 'tien' && t[j + 1] === 'mat') { j += 2; continue; }
+          if (t[j] === 'don' && numAt(j + 1)) { const n2 = numAt(j + 1); st.no = n2.v; j = n2.j; continue; }
+          break;
+        }
+        steps.push(st); i = j; continue;
+      }
+      if (w === 'don' && (w2 === 'moi' || numAt(i + 1))) {
+        flush();
+        if (w2 === 'moi') { steps.push({ k: 'order', neu: true }); i += 2; }
+        else { const n = numAt(i + 1); steps.push({ k: 'order', no: n.v }); i = n.j; }
+        continue;
+      }
+      buf.push(w); i++;
+    }
+    flush();
+    return { steps, rest };
+  }
+  root.VoiceParse = { parse, parseCmd, toUnit, toks, quantities };
 })(window);
 
 // ---- Giao diện bán hàng bằng giọng nói ----
+// Nói: "đơn 1 tôm thẻ nửa cân, đơn 2 một cân, thanh toán đơn 1, thanh toán và in đơn 2 chuyển khoản".
 const Voice = (() => {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  let rec = null, text = '', rows = [], rest = [];
+  let rec = null, text = '', steps = [], rest = [], cdTimer = null;
   const active = () => DB.products.filter(p => p.active !== false);
+  const waitS = () => +(STORE.getItem('akpos_vwait') || 3);
+  const AUTO = 3; // giây đếm ngược trước khi tự làm
   function start() {
+    stopCd();
     if (!SR) return review('', 'Trình duyệt này chưa hỗ trợ nhận giọng nói trực tiếp. Bấm vào ô dưới rồi bấm nút 🎤 trên bàn phím điện thoại để nói, hoặc mở bằng Chrome.');
     try { if (rec) rec.abort(); } catch (e) { }
-    text = ''; rec = new SR(); rec.lang = 'vi-VN'; rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 1;
-    let fin = '', err = '';
-    rec.onresult = e => {
-      let live = ''; fin = '';
-      for (let i = 0; i < e.results.length; i++) { const r = e.results[i]; if (r.isFinal) fin += r[0].transcript + ' '; else live += r[0].transcript; }
-      text = (fin + live).trim(); const el = document.getElementById('vc-live'); if (el) el.textContent = text || '…';
+    text = ''; const r = rec = new SR(); r.lang = 'vi-VN'; r.interimResults = true; r.continuous = true; r.maxAlternatives = 1;
+    let err = '', sil = null; const finals = [];
+    const maxT = setTimeout(stop, 45000);
+    const bump = ms => { clearTimeout(sil); sil = setTimeout(stop, ms); };
+    bump(10000); // chưa nói gì: chờ tối đa 10 giây
+    r.onresult = e => {
+      let live = '';
+      for (let i = 0; i < e.results.length; i++) { const x = e.results[i]; if (x.isFinal) finals[i] = x[0].transcript.trim(); else live += x[0].transcript; }
+      // Một số điện thoại Android trả về cả câu cộng dồn: bỏ phần lặp lại.
+      const arr = []; finals.forEach(f => { if (!f) return; const l = arr[arr.length - 1]; if (l && f.startsWith(l)) arr[arr.length - 1] = f; else if (!l || !l.endsWith(f)) arr.push(f); });
+      text = (arr.join(' ') + ' ' + live).trim();
+      const el = document.getElementById('vc-live'); if (el) el.textContent = text || '…';
+      bump(waitS() * 1000); // im lặng đủ lâu mới dừng nghe
     };
-    rec.onerror = e => { err = e.error; };
-    rec.onend = () => {
-      rec = null; if (!document.getElementById('vc-live')) return; // đã bấm Hủy
+    r.onerror = e => { err = e.error; };
+    r.onend = () => {
+      clearTimeout(sil); clearTimeout(maxT); if (rec !== r) return; rec = null;
+      if (!document.getElementById('vc-live')) return; // đã bấm Hủy
       if (text) return done(text);
-      const msg = { 'not-allowed': 'Chưa cho phép dùng micro. Bấm biểu tượng ổ khóa cạnh địa chỉ trang → cho phép Micro, rồi thử lại.', 'service-not-allowed': 'Chưa cho phép dùng micro. Bấm biểu tượng ổ khóa cạnh địa chỉ trang → cho phép Micro, rồi thử lại.', network: 'Nhận giọng nói cần có mạng Internet.', 'audio-capture': 'Không tìm thấy micro trên máy này.' }[err];
+      const noMic = 'Chưa cho phép dùng micro. Bấm biểu tượng ổ khóa cạnh địa chỉ trang → cho phép Micro, rồi thử lại.';
+      const msg = { 'not-allowed': noMic, 'service-not-allowed': noMic, network: 'Nhận giọng nói cần có mạng Internet.', 'audio-capture': 'Không tìm thấy micro trên máy này.' }[err];
       review('', msg || 'Không nghe rõ. Bấm “🎤 Nói lại” và nói gần micro hơn, ví dụ: “tôm sú hai cân rưỡi, ngao trắng ba cân”.');
     };
-    modal('🎤 Đang nghe…', `<p class="mut small">Nói tên hàng và số lượng, ví dụ: <i>“tôm sú hai cân rưỡi, ngao trắng ba cân, hai lọ sốt me”</i>. Nói xong dừng lại một chút.</p>
-      <div id="vc-live" style="font-size:22px;min-height:70px;padding:12px;border-radius:10px;background:var(--bg2,#f1f5f9)">…</div>`,
+    modal('🎤 Đang nghe…', `<p class="mut small">Nói tên hàng và số lượng, ví dụ: <i>“tôm sú hai cân rưỡi, ngao trắng ba cân”</i>.<br>Nhiều đơn: <i>“đơn 1 tôm thẻ nửa cân, đơn 2 một cân”</i>, <i>“thanh toán đơn 1”</i>, <i>“thanh toán và in đơn 2”</i>, <i>“đơn mới …”</i>.</p>
+      <div id="vc-live" style="font-size:22px;min-height:80px;padding:12px;border-radius:10px;background:#f1f5f9">…</div>
+      <label class="small mut" style="display:block;margin-top:8px">Nói xong, im lặng <select onchange="STORE.setItem('akpos_vwait',this.value)">${[2, 3, 5].map(v => `<option value="${v}" ${v === waitS() ? 'selected' : ''}>${v} giây</option>`).join('')}</select> thì dừng nghe (hoặc bấm Xong).</label>`,
       `<button class="btn" onclick="Voice.cancel()">Hủy</button><button class="btn pri big" onclick="Voice.stop()">Xong</button>`);
-    try { rec.start(); } catch (e) { review('', 'Không bật được micro: ' + (e.message || e)); }
+    try { r.start(); } catch (e) { rec = null; review('', 'Không bật được micro: ' + (e.message || e)); }
   }
   function stop() { if (rec) try { rec.stop(); } catch (e) { } }
-  function cancel() { const r = rec; rec = null; closeModal(); if (r) try { r.abort(); } catch (e) { } }
-  function parse(t) {
-    const r = VoiceParse.parse(t, active(), UNITS_WEIGHT); rest = r.rest;
-    rows = r.lines.map(l => { const p = prod(l.pid); return { pid: l.pid, cands: l.cands.map(c => c.id), q: VoiceParse.toUnit(l.q, p.unit, UNITS_WEIGHT) ?? (l.q || UNITS_WEIGHT.includes(p.unit) ? null : 1), said: l.q ? l.q.said : '', heard: l.heard, exact: l.exact }; });
+  function cancel() { const r = rec; rec = null; stopCd(); closeModal(); if (r) try { r.abort(); } catch (e) { } }
+  // Dựng kế hoạch: mỗi món thuộc đơn nào, đơn nào thanh toán.
+  function build(t) {
+    const r = VoiceParse.parseCmd(t, active(), UNITS_WEIGHT); rest = r.rest;
+    let cur = tabNo(POS.cur), next = nextTabNo(); const have = new Set(POS.tabs.map((x, i) => tabNo(i)));
+    steps = r.steps.map(st => {
+      if (st.k === 'order') { cur = st.neu ? next++ : st.no; const neu = !have.has(cur); have.add(cur); if (cur >= next) next = cur + 1; return { k: 'order', no: cur, neu }; }
+      if (st.k === 'pay') { cur = st.no || cur; return { k: 'pay', no: cur, print: st.print, bank: st.bank }; }
+      const l = st.line, p = prod(l.cands[0].id);
+      const q = VoiceParse.toUnit(l.q, p.unit, UNITS_WEIGHT) ?? (l.q || UNITS_WEIGHT.includes(p.unit) ? null : 1);
+      return { k: 'item', ord: cur, pid: p.id, cands: l.cands.map(c => c.id), q, said: l.q ? l.q.said : '', exact: l.exact, again: !!l.again };
+    });
   }
-  // Nghe rõ hết (đúng tên, có số lượng, không có chữ lạ) thì cho thẳng vào đơn; còn lại hiện bảng để sửa.
-  function done(t) {
-    parse(t);
-    if (rows.length && !rest.length && rows.every(r => r.exact && r.q > 0)) {
-      closeModal(); add(true); return;
-    }
-    review(t);
-  }
-  function review(t, note) {
-    if (t !== undefined) { text = t; parse(t); }
+  const items = () => steps.filter(s => s.k === 'item');
+  const sure = () => steps.length && !rest.length && items().every(s => s.exact && s.q > 0);
+  // Nghe rõ hết: hiện kết quả, đếm ngược rồi tự làm (kịp bấm Sửa/Hủy). Chưa rõ: hiện bảng để sửa.
+  function done(t) { text = t; build(t); review(undefined, '', sure()); }
+  function review(t, note, auto) {
+    stopCd();
+    if (t !== undefined) { text = t; build(t); }
+    const pays = steps.some(s => s.k === 'pay');
     modal('🎤 Bán bằng giọng nói', `${note ? `<p class="small" style="color:var(--bad)">${esc(note)}</p>` : ''}
       <label class="f"><span>Câu đã nghe (sửa được)</span><textarea id="vc-text" class="in" rows="2" oninput="Voice.retype(this.value)" placeholder="Ví dụ: tôm sú 2 cân rưỡi, ngao trắng 3 cân">${esc(text)}</textarea></label>
       <div id="vc-rows">${rowsHTML()}</div>`,
-      `<button class="btn" onclick="Voice.start()">🎤 Nói lại</button><span class="sp"></span><button class="btn" onclick="closeModal()">Hủy</button><button class="btn pri big" onclick="Voice.add()">Thêm vào đơn</button>`, { wide: true });
+      `<button class="btn" onclick="Voice.start()">🎤 Nói lại</button><span class="sp"></span><button class="btn" onclick="Voice.cancel()">Hủy</button><button class="btn pri big" id="vc-go" onclick="Voice.exec()">${pays ? 'Làm ngay' : 'Thêm vào đơn'}</button>`, { wide: true });
+    if (auto) {
+      let n = AUTO; const go = document.getElementById('vc-go'), lbl = go.textContent;
+      const tick = () => { if (!document.getElementById('vc-go')) return stopCd(); if (n <= 0) { stopCd(); exec(); return; } go.textContent = `${lbl} (${n})`; n--; };
+      tick(); cdTimer = setInterval(tick, 1000);
+      const box = document.querySelector('#modal-root .mb'); if (box) ['pointerdown', 'keydown', 'focusin'].forEach(ev => box.addEventListener(ev, () => { if (cdTimer) { stopCd(); go.textContent = lbl; } }, { once: true }));
+    }
   }
+  function stopCd() { if (cdTimer) clearInterval(cdTimer); cdTimer = null; }
   function rowsHTML() {
-    if (!rows.length) return `<p class="mut">${text ? 'Chưa nhận ra tên hàng nào. Hãy nói đúng tên như trên bảng hàng.' : ''}</p>`;
+    if (!steps.length) return `<p class="mut">${text ? 'Chưa nhận ra tên hàng hay lệnh nào. Hãy nói đúng tên như trên bảng hàng.' : ''}</p>`;
     const others = active().slice().sort((a, b) => a.name.localeCompare(b.name, 'vi'));
-    return rows.map((r, i) => {
-      const p = prod(r.pid), price = priceFor(p, POS.cust);
-      const opts = [...r.cands.map(prod), null, ...others.filter(x => !r.cands.includes(x.id))].map(x => x ? `<option value="${x.id}" ${x.id === r.pid ? 'selected' : ''}>${esc(x.name)}</option>` : '<option disabled>──────</option>').join('');
-      const note = r.q == null ? `<div class="small" style="color:var(--bad)">${r.said ? 'Nghe “' + esc(r.said) + '”: ' : ''}hãy nhập số ${esc(p.unit)}</div>` : r.said ? `<div class="small mut">Nghe: “${esc(r.said)}”</div>` : '';
-      return `<div style="border:1px solid var(--line,#e2e8f0);border-radius:10px;padding:8px;margin-bottom:8px">
-        <select class="in" style="width:100%${r.exact ? '' : ';border-color:#d97706'}" onchange="Voice.set(${i},'pid',this.value)">${opts}</select>${r.exact ? '' : '<div class="small" style="color:#d97706">Kiểm tra lại tên hàng</div>'}
-        <div class="row" style="margin-top:6px;align-items:center;gap:8px"><input class="in" style="width:100px;text-align:right;font-size:18px" inputmode="decimal" value="${r.q == null ? '' : String(r.q).replace('.', ',')}" oninput="Voice.set(${i},'q',this.value)"><span>${esc(p.unit)} × ${money(price)}</span>
-        <span class="sp"></span><b id="vc-t${i}">${r.q ? money(r.q * price) : ''}</b><button class="btn sm bad" onclick="Voice.del(${i})" title="Bỏ món này">✕</button></div>${note}</div>`;
+    const multi = steps.some(s => s.k !== 'item'); let shown = null;
+    const head = no => { if (!multi || shown === no) return ''; shown = no; const neu = !POS.tabs.some((x, i) => tabNo(i) === no); return `<div style="margin:10px 0 4px;font-weight:700">📋 Đơn ${no}${neu ? ' <span class="tag">mới</span>' : ''}</div>`; };
+    return steps.map((s, i) => {
+      if (s.k === 'order') return head(s.no);
+      if (s.k === 'pay') { shown = null; return `<div class="row" style="padding:8px;border-radius:10px;background:#ecfdf5;margin-bottom:8px;align-items:center">💰 <b>Thanh toán đơn ${s.no}</b>${s.print ? ' · in hóa đơn' : ''}${s.bank ? ' · chuyển khoản' : ''}<span class="sp"></span><button class="btn sm bad" onclick="Voice.del(${i})" title="Bỏ lệnh này">✕</button></div>`; }
+      const p = prod(s.pid), price = priceFor(p, POS.cust);
+      const opts = [...s.cands.map(prod), null, ...others.filter(x => !s.cands.includes(x.id))].map(x => x ? `<option value="${x.id}" ${x.id === s.pid ? 'selected' : ''}>${esc(x.name)}</option>` : '<option disabled>──────</option>').join('');
+      const note = s.q == null ? `<div class="small" style="color:var(--bad)">${s.said ? 'Nghe “' + esc(s.said) + '”: ' : ''}hãy nhập số ${esc(p.unit)}</div>` : s.said ? `<div class="small mut">Nghe: “${esc(s.said)}”${s.again ? ' (cùng món vừa nói)' : ''}</div>` : '';
+      return head(s.ord) + `<div style="border:1px solid #e2e8f0;border-radius:10px;padding:8px;margin-bottom:8px">
+        <select class="in" style="width:100%${s.exact ? '' : ';border-color:#d97706'}" onchange="Voice.set(${i},'pid',this.value)">${opts}</select>${s.exact ? '' : '<div class="small" style="color:#d97706">Kiểm tra lại tên hàng</div>'}
+        <div class="row" style="margin-top:6px;align-items:center;gap:8px"><input class="in" style="width:100px;text-align:right;font-size:18px" inputmode="decimal" value="${s.q == null ? '' : String(s.q).replace('.', ',')}" oninput="Voice.set(${i},'q',this.value)"><span>${esc(p.unit)} × ${money(price)}</span>
+        <span class="sp"></span><b id="vc-t${i}">${s.q ? money(s.q * price) : ''}</b><button class="btn sm bad" onclick="Voice.del(${i})" title="Bỏ món này">✕</button></div>${note}</div>`;
     }).join('') + (rest.length ? `<p class="small mut">Không hiểu: “${esc(rest.join(' '))}”</p>` : '');
   }
-  function draw() { const b = document.getElementById('vc-rows'); if (b) b.innerHTML = rowsHTML(); }
+  function draw() { const b = document.getElementById('vc-rows'); if (b) b.innerHTML = rowsHTML(); const g = document.getElementById('vc-go'); if (g) g.textContent = steps.some(s => s.k === 'pay') ? 'Làm ngay' : 'Thêm vào đơn'; }
   let tm = null;
-  function retype(v) { text = v; clearTimeout(tm); tm = setTimeout(() => { parse(v); draw(); }, 250); }
+  function retype(v) { text = v; clearTimeout(tm); tm = setTimeout(() => { build(v); draw(); }, 250); }
   function set(i, k, v) {
-    const r = rows[i]; if (!r) return;
-    if (k === 'pid') { r.pid = v; r.exact = true; draw(); return; }
-    r.q = String(v).trim() === '' ? null : numQ(v);
-    const c = document.getElementById('vc-t' + i); if (c) c.textContent = r.q ? money(r.q * priceFor(prod(r.pid), POS.cust)) : '';
+    const s = steps[i]; if (!s) return;
+    if (k === 'pid') { s.pid = v; s.exact = true; draw(); return; }
+    s.q = String(v).trim() === '' ? null : numQ(v);
+    const c = document.getElementById('vc-t' + i); if (c) c.textContent = s.q ? money(s.q * priceFor(prod(s.pid), POS.cust)) : '';
   }
-  function del(i) { rows.splice(i, 1); draw(); }
-  function add(auto) {
-    const miss = rows.find(r => !(r.q > 0));
+  function del(i) { steps.splice(i, 1); draw(); }
+  function goto(no) {
+    const i = POS.tabs.findIndex((x, k) => tabNo(k) === no);
+    if (i < 0) newTab(no); else if (i !== POS.cur) switchTab(i);
+  }
+  function exec() {
+    stopCd();
+    const miss = items().find(s => !(s.q > 0));
     if (miss) return toast('Nhập số lượng cho ' + prod(miss.pid).name);
-    if (!rows.length) return toast('Chưa có hàng nào');
-    rows.forEach(r => addToCart(r.pid, r.q));
-    if (!auto) closeModal();
-    toast('Đã thêm: ' + rows.map(r => prod(r.pid).name.replace(/\s*\(.*\)/, '') + ' ' + qty(r.q) + ' ' + prod(r.pid).unit).join(', '));
-    rows = [];
+    if (!steps.length) return toast('Chưa có hàng hay lệnh nào');
+    closeModal();
+    const added = [], paid = [];
+    for (const s of steps) {
+      if (s.k === 'order') goto(s.no);
+      else if (s.k === 'item') { goto(s.ord); addToCart(s.pid, s.q); added.push(prod(s.pid).name.replace(/\s*\(.*\)/, '') + ' ' + qty(s.q) + ' ' + prod(s.pid).unit + (steps.some(x => x.k !== 'item') ? ' (đơn ' + s.ord + ')' : '')); }
+      else if (s.k === 'pay') {
+        goto(s.no);
+        if (!POS.cart.length) { toast('Đơn ' + s.no + ' chưa có hàng'); continue; }
+        if (s.bank) POS.method = 'bank';
+        checkout(s.print); paid.push(s.no);
+      }
+    }
+    steps = [];
+    setTimeout(() => toast([added.length ? 'Đã thêm: ' + added.join(', ') : '', paid.length ? 'Đã thanh toán đơn ' + paid.join(', ') : ''].filter(Boolean).join(' · ')), 50);
   }
-  return { start, stop, cancel, review, retype, set, del, add, supported: !!SR };
+  return { start, stop, cancel, review, retype, set, del, exec, supported: !!SR };
 })();
 window.Voice = Voice;
 
@@ -1000,6 +1088,7 @@ function checkout(print) {
   save();
   resetPOS(); POS.open = false;
   if (POS.tabs.length > 1) { POS.tabs.splice(POS.cur, 1); POS.cur = Math.min(POS.cur, POS.tabs.length - 1); Object.assign(POS, JSON.parse(JSON.stringify(POS.tabs[POS.cur]))); }
+  else POS.no = 1;
   persistDrafts();
   toast('Đã thanh toán ' + inv.code);
   render();
