@@ -305,6 +305,23 @@ const eq = (a, b, m) => ok(Math.abs(a - b) < 1e-6, `${m} (được ${a}, cần $
   ok((await v.textContent('.modal')).includes('Không nghe rõ'), 'Không nghe thấy gì: báo nói lại');
   await vc.close();
 
+  console.log('F18 Mã hàng 01, 02, 03…');
+  await go('hang-hoa'); await p.click('text=Đánh mã 01, 02…'); await p.waitForTimeout(100);
+  const rc = await db(() => { const act = DB.products.filter(x => x.active !== false); const ord = posGroups(act).flatMap(g => g[1]); return { first: ord[0].code, codes: DB.products.map(x => x.code), uniq: new Set(DB.products.map(x => x.code)).size, n: DB.products.length, nm5: ord[4].name }; });
+  ok(rc.first === '01' && rc.uniq === rc.n && rc.codes.every(c => /^\d{2,}$/.test(c)), 'Đánh mã theo thứ tự màn hình bán hàng, không trùng (' + rc.codes.slice(0, 5).join(',') + '…)');
+  await go('ban-hang'); await p.waitForTimeout(100);
+  ok(await p.isVisible('.pcard .pcode:text-is("01")'), 'Ô hàng ở màn hình bán hiện mã 01');
+  const before18 = await db(() => POS.cart.length);
+  await p.fill('#pos-q', '5'); await p.press('#pos-q', 'Enter'); await p.waitForTimeout(100);
+  const w18 = await p.isVisible('#w-q'); if (w18) { await p.fill('#w-q', '1'); await p.click('text=Thêm vào đơn'); }
+  ok(await db(() => POS.cart.length) === before18 + 1 && (await db(() => POS.cart[POS.cart.length - 1].name)) === rc.nm5, 'Gõ 5 + Enter: thêm đúng hàng mã 05');
+  const v18 = await db(() => VoiceParse.parse('mã 5 hai cân', DB.products, UNITS_WEIGHT).lines.map(l => l.cands[0].name + ' ' + l.q.v).join());
+  ok(v18 === rc.nm5 + ' 2', 'Nói “mã 5 hai cân”: đúng hàng mã 05, 2 kg (' + v18 + ')');
+  await db(() => { POS.cart = []; drawCart(); });
+  await go('hang-hoa'); await p.click('text=+ Thêm hàng'); await p.fill('#p-name', 'Hàng thử mã'); await p.fill('#p-price', '1000'); await p.click('.mf >> text=Lưu');
+  const c18 = await db(() => DB.products.find(x => x.name === 'Hàng thử mã').code);
+  ok(c18 === String(rc.n + 1).padStart(2, '0'), 'Hàng mới tự lấy mã số tiếp theo (' + c18 + ')');
+
   ok(errs.length === 0, 'Không có lỗi JavaScript' + (errs.length ? ': ' + errs.join(' | ') : ''));
   console.log(`\nKết quả: ${pass} đạt, ${fail} lỗi`);
   await b.close(); srv.close(); process.exit(fail ? 1 : 0);

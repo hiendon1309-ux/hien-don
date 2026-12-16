@@ -92,6 +92,7 @@ table.t tr.click:hover td{background:#f5fafd}
 .pcard:hover{border-color:var(--pri);box-shadow:0 2px 8px #0b6e9920}
 .pcard:active{transform:scale(.98)}
 .pcard b{font-size:14px;line-height:1.3}
+.pcode{display:inline-block;min-width:24px;padding:0 5px;margin-right:2px;border-radius:6px;background:var(--pri);color:#fff;font-size:12px;text-align:center;vertical-align:1px}
 .pcard .pr{color:var(--pri);font-weight:700}
 .pcard .pr span{display:inline}
 .pcard .st{font-size:12px;color:var(--mut)}
@@ -675,6 +676,8 @@ function setCust(cid) {
     const t = toks(text), P = products.map(p => ({ p, n: nameToks(p.name) })).filter(x => x.n.length);
     const hits = [];
     for (let i = 0; i < t.length;) {
+      // "mã 5", "mã số 12": chọn theo mã hàng dạng số
+      if (t[i] === 'ma') { const k = t[i + 1] === 'so' ? i + 2 : i + 1, n = readNum(t, k); const p = n && Number.isInteger(n.v) && products.find(x => /^\d+$/.test(x.code || '') && +x.code === n.v); if (p) { hits.push({ i, j: n.j, cands: [p], exact: true }); i = n.j; continue; } }
       let best = [], bs = 0, bl = 0;
       for (const x of P) {
         if (x.n[0] !== t[i]) continue;
@@ -922,8 +925,9 @@ VIEWS['ban-hang'].after = function () {
 };
 function posList() {
   const q = norm(POS.q.trim());
+  const dig = /^\d+$/.test(q);
   return DB.products.filter(p => p.active !== false &&
-    (!q || norm(p.name).includes(q) || norm(p.code).includes(q) || (p.barcode && p.barcode === POS.q.trim())));
+    (!q || (dig ? norm(p.code).startsWith(q) || norm(p.code) === q.padStart(2, '0') : norm(p.name).includes(q) || norm(p.code).includes(q)) || (p.barcode && p.barcode === POS.q.trim())));
 }
 // Nhóm hàng theo thứ tự trong danh sách hàng hóa (Tôm bơi, Ghẹ – Cua…); hàng chưa có nhóm xếp cuối.
 function posGroups(list) {
@@ -956,7 +960,7 @@ function gridDrag(box) {
 function drawGrid() {
   const list = posList(); const groups = posGroups(list);
   const card = p => `<div class="pcard" role="button" tabindex="0" onclick="addToCart('${p.id}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click()}">
-    <b>${esc(p.name)}</b><span class="st ${p.stock <= 0 && p.cost > 0 ? 'low' : ''}">Tồn: ${qty(p.stock)} ${esc(p.unit)}</span>
+    <b>${/^\d+$/.test(p.code) ? `<span class="pcode">${esc(p.code)}</span> ` : ''}${esc(p.name)}</b><span class="st ${p.stock <= 0 && p.cost > 0 ? 'low' : ''}">Tồn: ${qty(p.stock)} ${esc(p.unit)}</span>
     <span class="pr">${money(p.price)}<span class="mut small" style="font-weight:400">/${esc(p.unit)}</span></span></div>`;
   const jump = $('#pos-jump'); if (jump) jump.innerHTML = groups.map((g, i) => `<button class="chip" onclick="jumpGroup(${i})">${esc(g[0])}</button>`).join('');
   $('#pgrid').innerHTML = list.length ? '<div class="gwrap">' + groups.map(([c, items], i) => `<div class="grow" id="grp-${i}"><h3 class="ghead">${esc(c)}<span>${items.length} món</span></h3>${items.map(card).join('')}</div>`).join('') + '</div>'
@@ -965,7 +969,7 @@ function drawGrid() {
 function posSearchKey(e) {
   if (e.key !== 'Enter') return;
   const s = POS.q.trim(); if (!s) return;
-  const exact = DB.products.find(p => p.active !== false && (p.barcode === s || norm(p.code) === norm(s)));
+  const exact = DB.products.find(p => p.active !== false && (p.barcode === s || norm(p.code) === norm(s) || (/^\d+$/.test(s) && /^\d+$/.test(p.code) && +p.code === +s)));
   const list = exact ? [exact] : posList();
   if (list.length === 1) { addToCart(list[0].id); POS.q = ''; e.target.value = ''; drawGrid(); }
 }
@@ -1251,7 +1255,7 @@ VIEWS['hang-hoa'] = function () {
   return `<div class="page"><div class="row" style="margin-bottom:14px"><h1 style="margin:0" class="sp">Hàng hóa</h1>
     <button class="btn" onclick="stockHistory()">Lịch sử kho</button>
     <label class="btn">Nhập từ Excel<input type="file" accept=".csv,text/csv" style="display:none" onchange="importProducts(this.files[0]);this.value=''"></label>
-    <button class="btn" onclick="exportCSV('products')">Xuất Excel</button><button class="btn pri" onclick="editProduct()">+ Thêm hàng</button></div>
+    <button class="btn" onclick="exportCSV('products')">Xuất Excel</button><button class="btn" onclick="renumberCodes()" title="Đặt lại mã hàng thành 01, 02, 03… theo thứ tự trên màn hình bán hàng">Đánh mã 01, 02…</button><button class="btn pri" onclick="editProduct()">+ Thêm hàng</button></div>
   <div class="stats"><div class="card stat"><div class="mut small">Số mặt hàng</div><div class="v">${DB.products.length}</div></div>
   <div class="card stat"><div class="mut small">Giá trị tồn kho (giá vốn)</div><div class="v">${money(val)}</div></div>
   <div class="card stat"><div class="mut small">Hết / âm kho</div><div class="v" style="color:var(--bad)">${DB.products.filter(p => p.stock <= 0 && p.cost > 0).length}</div></div></div>
@@ -1263,6 +1267,21 @@ VIEWS['hang-hoa'] = function () {
     <td class="right" style="white-space:nowrap"><button class="btn sm" onclick="event.stopPropagation();stockCheck('${p.id}')">Kiểm kho</button> <button class="btn sm" onclick="event.stopPropagation();writeOff('${p.id}')">Xuất hủy</button></td></tr>`).join('') || '<tr><td colspan="7" class="empty">Chưa có hàng hóa</td></tr>'}
   </table></div></div>`;
 };
+// Mã hàng dạng số 01, 02, 03… theo đúng thứ tự trên màn hình bán hàng (nhóm hàng, rồi thứ tự trong nhóm).
+function renumberCodes() {
+  const act = DB.products.filter(p => p.active !== false), off = DB.products.filter(p => p.active === false);
+  const order = [...posGroups(act).flatMap(g => g[1]), ...off];
+  const w = Math.max(2, String(order.length).length);
+  if (!confirmBox(`Đặt lại mã cho ${order.length} mặt hàng thành ${'0'.repeat(w - 1)}1, ${'0'.repeat(w - 1)}2, ${'0'.repeat(w - 1)}3… theo thứ tự trên màn hình bán hàng (hàng ngừng bán xếp cuối)?\n\nMã vạch, giá, tồn kho và hóa đơn cũ không thay đổi. Các máy khác tự nhận mã mới khi đồng bộ.`)) return;
+  order.forEach((p, i) => { p.code = String(i + 1).padStart(w, '0'); });
+  save(); render(); toast('Đã đánh mã ' + order[0].code + ' → ' + order[order.length - 1].code);
+}
+// Mã cho hàng mới: cửa hàng đang dùng mã số (01, 02…) thì lấy số tiếp theo.
+function nextProductCode() {
+  const nums = DB.products.map(p => p.code).filter(c => /^\d+$/.test(c));
+  if (nums.length && nums.length >= DB.products.length / 2) { const n = Math.max(...nums.map(Number)) + 1; return String(n).padStart(Math.max(2, ...nums.map(c => c.length)), '0'); }
+  return nextCode('SP');
+}
 function editProduct(id, presetName) {
   const p = id ? prod(id) : { code: '', name: presetName || '', cat: '', unit: 'kg', cost: 0, price: 0, stock: 0, barcode: '', active: true };
   const cats = [...new Set(DB.products.map(x => x.cat).filter(Boolean))];
@@ -1282,7 +1301,7 @@ function editProduct(id, presetName) {
 }
 function saveProduct(id) {
   const name = $('#p-name').value.trim(); if (!name) return alert('Nhập tên hàng');
-  let code = $('#p-code').value.trim() || nextCode('SP');
+  let code = $('#p-code').value.trim() || nextProductCode();
   if (DB.products.some(x => x.code.toLowerCase() === code.toLowerCase() && x.id !== id)) return alert('Mã hàng đã tồn tại');
   const data = { code, name, barcode: $('#p-bar').value.trim(), cat: $('#p-cat').value.trim(), unit: $('#p-unit').value.trim() || 'cái', cost: num($('#p-cost').value), price: num($('#p-price').value), price2: num($('#p-price2').value), active: $('#p-active').checked };
   if (id) Object.assign(prod(id), data);
