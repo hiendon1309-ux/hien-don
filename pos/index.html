@@ -2202,7 +2202,13 @@ const EI = (() => {
     const box = document.getElementById('ei-box'), r = window._eiInfo || {}; if (!box) return;
     const c = cfg(), pw = (id, ph) => `<input id="${id}" class="in" type="password" autocomplete="new-password" placeholder="${ph}">`;
     const series = tpl || (r.series ? [{ series: r.series, templateNo: r.templateNo, name: '', mtt: r.series.charAt(4) === 'M' }] : []);
+    const prodEnv = r.env === 'prod';
     box.innerHTML = `
+      <div class="row" style="align-items:center;gap:8px;margin-bottom:10px"><b>Môi trường:</b>
+        <select id="ei-env" class="in" style="max-width:220px"><option value="test" ${prodEnv ? '' : 'selected'}>Thử (tài khoản sandbox MISA)</option><option value="prod" ${prodEnv ? 'selected' : ''}>Thật (app.meinvoice.vn)</option></select>
+        <button class="btn" onclick="EI.switchEnv()">Chuyển</button>
+        ${prodEnv ? '<span class="tag bad">Đang dùng bản THẬT</span>' : '<span class="tag warn">Đang dùng bản THỬ</span>'}</div>
+      ${prodEnv ? '<p class="small mut">Bản thật: nhập mã số thuế thật, tài khoản và mật khẩu đăng nhập <b>app.meinvoice.vn</b>. ClientID/ClientSecret được mang sẵn từ bản thử, nếu MISA không chấp nhận thì nhập bộ mới MISA cấp cho môi trường thật. Bấm <b>Kiểm tra kết nối</b> để thử, không có hóa đơn nào được xuất.</p>' : ''}
       <details ${r.configured ? '' : 'open'}><summary style="cursor:pointer"><b>1. Tài khoản MISA</b> ${r.configured ? `<span class="tag ok">Đã lưu · MST ${esc(r.taxcode)}</span>` : '<span class="tag warn">Chưa kết nối</span>'}</summary>
         <p class="small mut">ClientID và ClientSecret lấy ở <b>developer.misa.vn</b> (Tạo ứng dụng → Gửi yêu cầu tích hợp meInvoice → Lấy thông tin xác thực). Tài khoản và mật khẩu là tài khoản đăng nhập <b>meInvoice</b>. Các thông tin này được gửi thẳng lên máy chủ của cửa hàng, không lưu trên máy này.</p>
         <div class="grid2"><label class="f"><span>Mã số thuế người bán</span><input id="ei-tax" class="in" value="${esc(r.taxcode || '')}" inputmode="numeric"></label>
@@ -2212,7 +2218,9 @@ const EI = (() => {
         <label class="f"><span>ClientSecret</span>${pw('ei-sec', r.hasClient ? 'Đã lưu – để trống nếu không đổi' : '')}</label>
         <details class="small mut"><summary style="cursor:pointer">Nâng cao</summary><label class="f"><span>Địa chỉ API (để trống = mặc định của MISA)</span><input id="ei-base" class="in" placeholder="https://developer.misa.vn/apis/itg/meinvoice"></label></details>
         <div id="ei-2fa"></div>
-        <button class="btn pri" onclick="EI.connect()">Kết nối MISA & lấy ký hiệu hóa đơn</button></details>
+        <div class="row"><button class="btn pri" onclick="EI.connect()">Lưu, kết nối MISA & lấy ký hiệu hóa đơn</button>
+        <button class="btn" onclick="EI.test()" ${r.configured ? '' : 'disabled'}>Kiểm tra kết nối</button></div>
+        <p class="small" id="ei-test"></p></details>
       ${r.configured ? `<div style="margin-top:14px"><b>2. Xuất hóa đơn</b>
         <div class="grid2"><label class="f"><span>Ký hiệu hóa đơn</span><select id="ei-series" class="in">${series.map(t => `<option value="${esc(t.series)}" data-t="${esc(t.templateNo || '')}" ${t.series === (c.series || r.series) ? 'selected' : ''}>${esc(t.series)}${t.mtt ? ' – máy tính tiền' : ''}${t.name ? ' – ' + esc(t.name) : ''}</option>`).join('') || '<option value="">Bấm “Kết nối MISA” để tải ký hiệu</option>'}</select></label>
         <label class="f"><span>Thuế suất GTGT (hóa đơn ký hiệu bắt đầu bằng 1)</span><select id="ei-vat" class="in">${EI_VATS.map(([v, l]) => `<option value="${v}" ${(c.vat || r.vat || 'KCT') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
@@ -2235,6 +2243,35 @@ const EI = (() => {
       window._eiInfo = (await Sync.fn('meinvoice', { action: 'info' })); draw();
       if (!tpl.length) alert('Đã đăng nhập MISA nhưng chưa có ký hiệu hóa đơn nào trong năm nay. Hãy đăng ký ký hiệu hóa đơn máy tính tiền trên meInvoice trước.');
     } catch (x) { alert('Không kết nối được: ' + (x.message || x)); }
+  }
+  // Kiểm tra kết nối: máy chủ chỉ đăng nhập MISA và đọc danh sách ký hiệu, không xuất hóa đơn.
+  async function test() {
+    const o = $('#ei-test'); if (o) o.textContent = 'Đang kiểm tra…';
+    try {
+      const r = await Sync.fn('meinvoice', { action: 'test' }), envName = r.env === 'prod' ? 'bản THẬT' : 'bản THỬ';
+      if (r.need2fa) { $('#ei-2fa').innerHTML = `<p class="small">${esc(r.error)}</p><div class="row"><input id="ei-otp" class="in" style="max-width:160px" inputmode="numeric" placeholder="Mã xác thực"><button class="btn pri" onclick="EI.twofa()">Xác nhận</button></div>`; if (o) o.textContent = ''; return; }
+      if (!r.ok) { if (o) o.innerHTML = `<span style="color:var(--bad)">Không kết nối được MISA (${envName}): ${esc(r.error)}</span>`; return; }
+      tpl = r.templates || []; draw();
+      const list = tpl.map(t => t.series).join(', ') || 'chưa có ký hiệu nào trong năm nay';
+      $('#ei-test').innerHTML = `<span style="color:var(--ok, green)">Kết nối MISA được (${envName}).</span> Ký hiệu trên MISA: ${esc(list)}.${r.seriesOk ? '' : ' Ký hiệu đang chọn không có trong danh sách, hãy chọn lại ở mục 2.'}`;
+    } catch (x) { if (o) o.innerHTML = `<span style="color:var(--bad)">Không kết nối được: ${esc(x.message || x)}</span>`; }
+  }
+  // Chuyển bản Thử <-> bản Thật. Mỗi bản giữ thông tin riêng trên máy chủ, chuyển lại không mất.
+  async function switchEnv() {
+    const target = ($('#ei-env') || {}).value === 'prod' ? 'prod' : 'test', cur = (window._eiInfo || {}).env || 'test';
+    if (target === cur) return toast('Đang dùng bản này rồi');
+    const pend = DB.invoices.filter(i => i.status === 'done' && i.ei && (i.ei.st === 'wait' || i.ei.st === 'err'));
+    let msg = target === 'prod' ? 'Chuyển sang bản THẬT? Hóa đơn xuất sau khi bật sẽ gửi lên cơ quan thuế.' : 'Chuyển về bản THỬ?';
+    msg += '\n\nXuất hóa đơn điện tử khi thanh toán sẽ tạm tắt, anh chọn ký hiệu và bấm Lưu ở mục 2 để bật lại.';
+    if (pend.length) msg += `\n\n${pend.length} hóa đơn đang chờ/lỗi sẽ được bỏ khỏi hàng chờ để không bị gửi sang môi trường mới (vẫn bấm gửi lại từng hóa đơn được).`;
+    if (!confirmBox(msg)) return;
+    try {
+      const r = await Sync.fn('meinvoice', { action: 'env', env: target }); if (!r.ok) return alert(r.error);
+      pend.forEach(i => { delete i.ei; });
+      DB.settings.ei = { ...(DB.settings.ei || {}), on: false, series: '' }; save();
+      tpl = null; window._eiInfo = await Sync.fn('meinvoice', { action: 'info' }); draw();
+      toast(target === 'prod' ? 'Đã chuyển sang bản THẬT' : 'Đã chuyển về bản THỬ');
+    } catch (x) { alert(x.message || x); }
   }
   async function twofa() {
     try { const r = await Sync.fn('meinvoice', { action: 'twofa', code: $('#ei-otp').value }); if (!r.ok) return alert(r.error); tpl = r.templates || []; window._eiInfo = await Sync.fn('meinvoice', { action: 'info' }); draw(); toast('Đã xác thực MISA'); }
@@ -2264,7 +2301,7 @@ const EI = (() => {
   }
   setInterval(() => { if (!document.hidden) run(); }, 30000);
   window.addEventListener('online', () => run());
-  return { on, mark, run, afterSale, card, connect, twofa, saveCfg, view, resend, tag, queueHTML };
+  return { on, mark, run, afterSale, card, connect, test, switchEnv, twofa, saveCfg, view, resend, tag, queueHTML };
 })();
 window.EI = EI;
 

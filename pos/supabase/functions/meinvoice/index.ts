@@ -10,7 +10,11 @@ const out = (o: unknown, status = 200) => new Response(JSON.stringify(o), { stat
 const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
-type Cfg = { base?: string; clientId?: string; clientSecret?: string; taxcode?: string; username?: string; password?: string; deviceId?: string; userId?: string; hasAuth?: boolean; series?: string; templateNo?: string; vat?: string };
+type Cfg = { base?: string; clientId?: string; clientSecret?: string; taxcode?: string; username?: string; password?: string; deviceId?: string; userId?: string; hasAuth?: boolean; series?: string; templateNo?: string; vat?: string;
+  // Môi trường đang dùng: 'test' = tài khoản thử (sandbox) của MISA, 'prod' = tài khoản thật. Mỗi môi trường giữ bộ thông tin riêng trong saved.
+  env?: 'test' | 'prod'; saved?: Record<string, Record<string, unknown>> };
+// Các trường đổi theo môi trường (bản Thử / bản Thật).
+const ENV_KEYS = ['base', 'clientId', 'clientSecret', 'taxcode', 'username', 'password', 'deviceId', 'userId', 'hasAuth', 'series', 'templateNo', 'vat'] as const;
 type Row = { store: string; cfg: Cfg; token: string | null; token_at: string | null };
 
 async function loadRow(store: string): Promise<Row> {
@@ -127,7 +131,7 @@ Deno.serve(async req => {
     switch (body.action) {
       case 'info': {
         const c = row.cfg;
-        return out({ ok: true, configured: !!(c.clientId && c.taxcode && c.username && c.password), taxcode: c.taxcode || '', username: c.username || '', series: c.series || '', templateNo: c.templateNo || '', vat: c.vat || '', hasClient: !!(c.clientId && c.clientSecret) });
+        return out({ ok: true, env: c.env || 'test', configured: !!(c.clientId && c.taxcode && c.username && c.password), taxcode: c.taxcode || '', username: c.username || '', series: c.series || '', templateNo: c.templateNo || '', vat: c.vat || '', hasClient: !!(c.clientId && c.clientSecret) });
       }
       case 'setup': {
         const f = body.cfg || {}, c = row.cfg;
@@ -146,6 +150,31 @@ Deno.serve(async req => {
         return out({ ok: true, templates: await templates(row) });
       }
       case 'templates': return out({ ok: true, templates: await templates(row) });
+      // Chuyển bản Thử <-> bản Thật: cất bộ thông tin hiện tại, lấy bộ của môi trường kia (lần đầu sang Thật thì
+      // mang theo ClientID/ClientSecret để thử dùng lại; MST, tài khoản, mật khẩu, ký hiệu phải nhập mới).
+      case 'env': {
+        const target = body.env === 'prod' ? 'prod' : 'test', c = row.cfg, cur = c.env || 'test';
+        if (target !== cur) {
+          const saved = c.saved || {}, keep: Record<string, unknown> = { token: row.token, token_at: row.token_at };
+          for (const k of ENV_KEYS) if (c[k] !== undefined) { keep[k] = c[k]; delete c[k]; }
+          saved[cur] = keep;
+          const next = { ...(saved[target] || {}) } as Record<string, unknown>;
+          if (!saved[target]) { if (keep.clientId) next.clientId = keep.clientId; if (keep.clientSecret) next.clientSecret = keep.clientSecret; }
+          row.token = (next.token as string) || null; row.token_at = (next.token_at as string) || null;
+          delete next.token; delete next.token_at; delete saved[target];
+          Object.assign(c, next); c.env = target; c.saved = saved;
+          await saveRow({ store, cfg: c, token: row.token, token_at: row.token_at });
+        }
+        return out({ ok: true, env: target });
+      }
+      // Kiểm tra kết nối: chỉ đăng nhập lấy token và đọc danh sách ký hiệu. Không phát hành, không ký, không gửi hóa đơn.
+      case 'test': {
+        const r = await login(row).catch(e => ({ error: String((e as Error)?.message || e) }) as { error: string });
+        if ('error' in r) return out({ ok: false, env: row.cfg.env || 'test', error: r.error });
+        if (r.need2fa) return out({ ok: false, env: row.cfg.env || 'test', need2fa: true, error: r.msg });
+        const list = await templates(row);
+        return out({ ok: true, env: row.cfg.env || 'test', templates: list, seriesOk: !row.cfg.series || list.some((t: any) => t.series === row.cfg.series) });
+      }
       case 'series': {
         const s = String(body.series || ''); if (!/^[1-6][CK]\d{2}[TM][A-Z0-9]{2}$/i.test(s)) return out({ ok: false, error: 'Ký hiệu hóa đơn không hợp lệ' });
         Object.assign(row.cfg, { series: s.toUpperCase(), templateNo: String(body.templateNo || ''), vat: String(body.vat || '') }); await saveRow({ store, cfg: row.cfg });
