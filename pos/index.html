@@ -1163,7 +1163,6 @@ function printInvoice(id) {
       <tr><td>${qty(l.qty)} ${esc(l.unit)}</td><td class="r">× ${money(l.price)}</td><td class="r">${money(l.qty * l.price)}</td></tr>`).join('')}</table><hr>
     <table><tr><td>Tổng tiền hàng</td><td class="r">${money(inv.sub)}</td></tr>
       ${inv.disc - (inv.round || 0) ? `<tr><td>Giảm giá</td><td class="r">-${money(inv.disc - (inv.round || 0))}</td></tr>` : ''}
-      ${inv.round ? `<tr><td>Làm tròn</td><td class="r">-${money(inv.round)}</td></tr>` : ''}
       <tr><td><b>KHÁCH CẦN TRẢ</b></td><td class="r"><b style="font-size:14px">${money(inv.total)}</b></td></tr>
       <tr><td>Khách đưa (${METHODS[inv.method]})</td><td class="r">${money(inv.given)}</td></tr>
       ${inv.given > inv.total ? `<tr><td>Tiền thừa</td><td class="r">${money(inv.given - inv.total)}</td></tr>` : ''}
