@@ -266,7 +266,7 @@ const eq = (a, b, m) => ok(a === b || Math.abs(a - b) < 1e-6, `${m} (được ${
   let last = await A.evaluate(() => DB.invoices[DB.invoices.length - 1]);
   ok(last.ei && last.ei.st === 'ok' && last.ei.tx === 'TX1' && last.ei.no === '00000001', 'Thanh toán xong tự xuất HĐĐT, lưu số + mã tra cứu');
   const pub = EI.calls.filter(c => c.action === 'publish').pop();
-  ok(pub && pub.sale.lines[0].qty === 3 && pub.sale.lines[0].price > 0 && pub.sale.id === last.id && pub.sale.method === 'cash', 'Gửi đúng dòng hàng, số lượng, giá, hình thức thanh toán');
+  ok(pub && pub.sale.lines[0].qty === 3 && pub.sale.lines[0].price > 0 && pub.sale.id === last.id && pub.sale.method === 'bank', 'Gửi đúng dòng hàng, số lượng, giá, hình thức thanh toán');
   await A.evaluate(id => printInvoice(id), last.id); const pr = await A.textContent('#print');
   ok(pr.includes('HÓA ĐƠN ĐIỆN TỬ') && pr.includes('Mã tra cứu: TX1') && pr.includes('2C26MAA'), 'Hóa đơn in có ký hiệu + mã tra cứu');
   await go(A, 'ban-hang'); await A.click('.pcard:has-text("Ngao trắng")'); await A.fill('#w-q', '2'); await A.click('text=Thêm vào đơn');

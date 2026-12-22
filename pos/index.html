@@ -348,6 +348,7 @@ const prod = id => DB.products.find(p => p.id === id);
 const partner = id => DB.partners.find(p => p.id === id);
 const customers = () => DB.partners.filter(p => p.type === 'kh');
 const suppliers = () => DB.partners.filter(p => p.type === 'ncc');
+const PAY_DEFAULT = 'bank'; // đơn mới mặc định thu chuyển khoản
 const METHODS = { cash: 'Tiền mặt', bank: 'Chuyển khoản', card: 'Thẻ' };
 function toast(m, ms) { const t = document.createElement('div'); t.className = 'toast'; t.textContent = m; document.body.appendChild(t); setTimeout(() => t.remove(), ms || 2200); }
 
@@ -570,9 +571,9 @@ function toggleNav() {
 const VIEWS = {};
 
 /* ============ BÁN HÀNG ============ */
-const POS = { q: '', cat: '', cart: [], cust: '', discount: 0, discPct: false, paid: null, method: 'cash', note: '', open: false, tabs: [], cur: 0 };
+const POS = { q: '', cat: '', cart: [], cust: '', discount: 0, discPct: false, paid: null, method: PAY_DEFAULT, note: '', open: false, tabs: [], cur: 0 };
 const ORDER_FIELDS = ['cart', 'cust', 'discount', 'discPct', 'paid', 'method', 'note', 'buyer', 'no'];
-const blankOrder = (no = 1) => ({ cart: [], cust: '', discount: 0, discPct: false, paid: null, method: 'cash', note: '', buyer: null, no });
+const blankOrder = (no = 1) => ({ cart: [], cust: '', discount: 0, discPct: false, paid: null, method: PAY_DEFAULT, note: '', buyer: null, no });
 // Số đơn cố định (Đơn 1, Đơn 2…): thanh toán đơn 1 thì đơn 2 vẫn là đơn 2.
 const tabNo = i => (i === POS.cur ? POS : POS.tabs[i]).no || i + 1;
 // Đơn mới lấy số nhỏ nhất đang trống: đóng Đơn 1, Đơn 2 thì đơn mở tiếp theo lại là Đơn 1.
@@ -585,7 +586,7 @@ function loadDrafts() {
   const d = DB.drafts;
   POS.tabs = d && d.tabs && d.tabs.length ? d.tabs : [blankOrder()];
   POS.cur = d && d.cur < POS.tabs.length ? d.cur : 0;
-  POS.tabs.forEach((t, i) => { if (!t.no) t.no = i + 1; });
+  POS.tabs.forEach((t, i) => { if (!t.no) t.no = i + 1; if (!t.cart.length) t.method = PAY_DEFAULT; });
   Object.assign(POS, JSON.parse(JSON.stringify(POS.tabs[POS.cur]))); tidyTabNo();
 }
 function persistDrafts() { POS.tabs[POS.cur] = snapOrder(); DB.drafts = { tabs: POS.tabs, cur: POS.cur }; save(); }
@@ -739,13 +740,13 @@ function setCust(cid) {
     for (let i = 0; i < t.length;) {
       const w = t[i], w2 = t[i + 1];
       if ((w === 'thanh' && w2 === 'toan') || (w === 'tinh' && w2 === 'tien')) {
-        flush(); const st = { k: 'pay', no: null, print: false, bank: false }; let j = i + 2;
+        flush(); const st = { k: 'pay', no: null, print: false, bank: false, cash: false }; let j = i + 2;
         for (let n = 0; n < 8 && j < t.length; n++) {
           if (t[j] === 'va' || t[j] === 'roi' || t[j] === 'co' || t[j] === 'cho' || t[j] === 'luon') { j++; continue; }
           if (t[j] === 'in') { st.print = true; j++; continue; }
           if (t[j] === 'hoa' && t[j + 1] === 'don') { if (numAt(j + 2)) { const n2 = numAt(j + 2); st.no = n2.v; j = n2.j; } else j += 2; continue; }
           if (t[j] === 'chuyen' && t[j + 1] === 'khoan') { st.bank = true; j += 2; continue; }
-          if (t[j] === 'tien' && t[j + 1] === 'mat') { j += 2; continue; }
+          if (t[j] === 'tien' && t[j + 1] === 'mat') { st.cash = true; j += 2; continue; }
           if (t[j] === 'cho' || t[j] === 'giup' || t[j] === 'nhe' || t[j] === 'nha') { j++; continue; }
           if (t[j] === 'don' && numAt(j + 1)) { const n2 = numAt(j + 1); st.no = n2.v; j = n2.j; continue; }
           break;
@@ -817,7 +818,7 @@ const Voice = (() => {
     let cur = tabNo(POS.cur); const have = new Set(POS.tabs.map((x, i) => tabNo(i)));
     steps = r.steps.map(st => {
       if (st.k === 'order') { cur = st.neu ? freeNo(have) : st.no; const neu = !have.has(cur); have.add(cur); return { k: 'order', no: cur, neu }; }
-      if (st.k === 'pay') { cur = st.no || cur; return { k: 'pay', no: cur, print: st.print, bank: st.bank }; }
+      if (st.k === 'pay') { cur = st.no || cur; return { k: 'pay', no: cur, print: st.print, bank: st.bank, cash: st.cash }; }
       const l = st.line, p = prod(l.cands[0].id);
       const q = VoiceParse.toUnit(l.q, p.unit, UNITS_WEIGHT) ?? (l.q || UNITS_WEIGHT.includes(p.unit) ? null : 1);
       return { k: 'item', ord: cur, pid: p.id, cands: l.cands.map(c => c.id), q, said: l.q ? l.q.said : '', exact: l.exact, again: !!l.again };
@@ -850,7 +851,7 @@ const Voice = (() => {
     const head = no => { if (!multi || shown === no) return ''; shown = no; const neu = !POS.tabs.some((x, i) => tabNo(i) === no); return `<div style="margin:10px 0 4px;font-weight:700">📋 Đơn ${no}${neu ? ' <span class="tag">mới</span>' : ''}</div>`; };
     return steps.map((s, i) => {
       if (s.k === 'order') return head(s.no);
-      if (s.k === 'pay') { shown = null; return `<div class="row" style="padding:8px;border-radius:10px;background:#ecfdf5;margin-bottom:8px;align-items:center">💰 <b>Thanh toán đơn ${s.no}</b>${s.print ? ' · in hóa đơn' : ''}${s.bank ? ' · chuyển khoản' : ''}<span class="sp"></span><button class="btn sm bad" onclick="Voice.del(${i})" title="Bỏ lệnh này">✕</button></div>`; }
+      if (s.k === 'pay') { shown = null; return `<div class="row" style="padding:8px;border-radius:10px;background:#ecfdf5;margin-bottom:8px;align-items:center">💰 <b>Thanh toán đơn ${s.no}</b>${s.print ? ' · in hóa đơn' : ''}${s.bank ? ' · chuyển khoản' : s.cash ? ' · tiền mặt' : ''}<span class="sp"></span><button class="btn sm bad" onclick="Voice.del(${i})" title="Bỏ lệnh này">✕</button></div>`; }
       const p = prod(s.pid), price = priceFor(p, POS.cust);
       const opts = [...s.cands.map(prod), null, ...others.filter(x => !s.cands.includes(x.id))].map(x => x ? `<option value="${x.id}" ${x.id === s.pid ? 'selected' : ''}>${esc(x.name)}</option>` : '<option disabled>──────</option>').join('');
       const note = s.q == null ? `<div class="small" style="color:var(--bad)">${s.said ? 'Nghe “' + esc(s.said) + '”: ' : ''}hãy nhập số ${esc(p.unit)}</div>` : s.said ? `<div class="small mut">Nghe: “${esc(s.said)}”${s.again ? ' (cùng món vừa nói)' : ''}</div>` : '';
@@ -888,7 +889,7 @@ const Voice = (() => {
         if (!POS.tabs.some((x, k) => tabNo(k) === s.no)) { fail.push('đơn ' + s.no + ' không có'); continue; }
         goto(s.no);
         if (!POS.cart.length) { fail.push('đơn ' + s.no + ' chưa có hàng'); continue; }
-        if (s.bank) POS.method = 'bank';
+        if (s.bank) POS.method = 'bank'; else if (s.cash) POS.method = 'cash';
         checkout(s.print); paid.push(s.no);
       }
     }
@@ -1063,7 +1064,7 @@ function drawCart() {
 }
 function chgQty(i, d) { const l = POS.cart[i]; l.qty = Math.max(0, +(l.qty + d).toFixed(3)); if (!l.qty) POS.cart.splice(i, 1); POS.paid = null; drawCart(); }
 function setQty(i, v) { const q = numQ(v); if (q <= 0) POS.cart.splice(i, 1); else POS.cart[i].qty = q; POS.paid = null; drawCart(); }
-function resetPOS() { Object.assign(POS, { cart: [], cust: '', discount: 0, discPct: false, paid: null, method: 'cash', note: '', buyer: null }); }
+function resetPOS() { Object.assign(POS, { cart: [], cust: '', discount: 0, discPct: false, paid: null, method: PAY_DEFAULT, note: '', buyer: null }); }
 // Người mua cần hóa đơn điện tử ghi tên công ty / mã số thuế.
 function buyerForm() {
   const b = POS.buyer || {}, f = (k, l, x = '') => `<label class="f"><span>${l}</span><input id="b-${k}" class="in" value="${esc(b[k] || '')}" ${x}></label>`;

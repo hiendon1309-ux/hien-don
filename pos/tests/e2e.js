@@ -42,7 +42,7 @@ const eq = (a, b, m) => ok(Math.abs(a - b) < 1e-6, `${m} (được ${a}, cần $
   ok((await p.textContent('.tot')).trim() === '740.000', 'Tổng = 1,5×480.000 + 2×10.000 = 740.000');
   const lan = await db(() => DB.partners[0].id); await p.selectOption('#pos-r select', lan);
   await p.fill('.sum .l:has-text("Khách đưa") input', '500000'); await p.press('.sum .l:has-text("Khách đưa") input', 'Tab');
-  await p.click('text=Thanh toán (không in)');
+  await p.selectOption('.sum .l:has-text("Thanh toán") select', 'cash'); await p.click('text=Thanh toán (không in)');
   eq(await db(() => DB.partners[0].debt), 240000, 'Khách nợ 240.000');
   eq(await stock('TOM02'), 13.5, 'Tồn tôm sú 15 → 13,5');
   eq(await db(() => DB.cash.reduce((s, c) => s + c.amount, 0)), 500000, 'Sổ quỹ thu 500.000');
@@ -64,10 +64,10 @@ const eq = (a, b, m) => ok(Math.abs(a - b) < 1e-6, `${m} (được ${a}, cần $
   eq(await db(() => POS.tabs[0].cart[0].qty), 2, 'Đơn 1 vẫn còn 2 kg ngao');
   await p.click('#pos-r .chip >> nth=0');
   ok((await p.textContent('.tot')).trim() === '110.000', 'Chuyển về đơn 1 đúng tổng 110.000');
-  await p.click('text=Thanh toán (không in)');
+  await p.selectOption('.sum .l:has-text("Thanh toán") select', 'cash'); await p.click('text=Thanh toán (không in)');
   eq(await db(() => POS.tabs.length), 1, 'Thanh toán xong đơn 1 thì đóng tab, còn đơn hàu');
   eq(await db(() => POS.cart.length), 1, 'Đơn còn lại đang mở');
-  await p.click('text=Thanh toán (không in)');
+  await p.selectOption('.sum .l:has-text("Thanh toán") select', 'cash'); await p.click('text=Thanh toán (không in)');
 
   console.log('F04 Giá sỉ theo khách');
   await go('hang-hoa'); await p.click('tr.click:has-text("Cua thịt")'); await p.fill('#p-price2', '540.000'); await p.click('.mf >> text=Lưu');
@@ -82,7 +82,7 @@ const eq = (a, b, m) => ok(Math.abs(a - b) < 1e-6, `${m} (được ${a}, cần $
   console.log('F05 Trả hàng một phần (có giảm giá)');
   await p.click('.pcard:has-text("Mực ống")'); await p.fill('#w-q', '2'); await p.click('text=Thêm vào đơn'); // 660.000
   await p.fill('.sum .l:has-text("Giảm giá") input', '66.000'); await p.press('.sum .l:has-text("Giảm giá") input', 'Tab'); // -10%
-  await p.click('text=Thanh toán (không in)');
+  await p.selectOption('.sum .l:has-text("Thanh toán") select', 'cash'); await p.click('text=Thanh toán (không in)');
   const s0 = await stock('MUC01');
   await go('hoa-don'); await p.click('tr.click:has-text("Khách lẻ") >> nth=0'); await p.click('text=↩ Trả hàng');
   await p.fill('.rq', '3'); await p.click('text=Xác nhận trả hàng');
@@ -123,7 +123,7 @@ const eq = (a, b, m) => ok(Math.abs(a - b) < 1e-6, `${m} (được ${a}, cần $
   await go('ban-hang'); await p.selectOption('#pos-r select', bx);
   await p.click('.pcard:has-text("Ốc hương")'); await p.fill('#w-q', '1'); await p.click('text=Thêm vào đơn');
   await p.fill('.sum .l:has-text("Khách đưa") input', '0'); await p.press('.sum .l:has-text("Khách đưa") input', 'Tab');
-  await p.click('text=Thanh toán (không in)');
+  await p.selectOption('.sum .l:has-text("Thanh toán") select', 'cash'); await p.click('text=Thanh toán (không in)');
   eq(await db(() => DB.partners.find(x => x.name === 'Nhà hàng Biển Xanh').debt), 390000, 'Khách sỉ nợ 390.000');
   await go('khach-hang'); await p.click('tr:has-text("Biển Xanh") >> text=Thu nợ'); await p.fill('#d-amt', '200.000'); await p.click('text=Xác nhận');
   eq(await db(() => DB.partners.find(x => x.name === 'Nhà hàng Biển Xanh').debt), 190000, 'Còn nợ 190.000');
@@ -301,6 +301,11 @@ const eq = (a, b, m) => ok(Math.abs(a - b) < 1e-6, `${m} (được ${a}, cần $
   const b3 = await v.evaluate(() => DB.invoices[DB.invoices.length - 1]);
   ok(b3.items[0].name === 'Hàu sữa' && b3.method === 'bank', 'Thanh toán đơn 3 bằng chuyển khoản');
   await v.evaluate(() => closeModal());
+  ok(await v.evaluate(() => { resetPOS(); return POS.method === 'bank' && blankOrder().method === 'bank'; }), 'Đơn mới mặc định Chuyển khoản');
+  ok(await v.evaluate(() => { const d = DB.drafts; DB.drafts = { cur: 0, tabs: [{ ...blankOrder(1), method: 'cash' }] }; loadDrafts(); const r = POS.method; DB.drafts = d; return r === 'bank'; }), 'Đơn trống lưu từ bản cũ cũng chuyển sang mặc định mới');
+  await v.evaluate(() => { const x = DB.products.find(q => q.name === 'Ngao trắng'); addToCart(x.id, 1); drawCart(); window.__say = 'thanh toán tiền mặt'; });
+  await v.click('button:has-text("🎤 Nói")'); await v.waitForTimeout(300); await v.click('#vc-go'); await v.waitForTimeout(300);
+  ok(await v.evaluate(() => DB.invoices[DB.invoices.length - 1].method === 'cash' && POS.method === 'bank'), 'Nói “thanh toán tiền mặt”: ghi tiền mặt, đơn sau lại là chuyển khoản');
   const tn = await v.evaluate(() => { POS.tabs = [blankOrder(1)]; POS.cur = 0; Object.assign(POS, blankOrder(1)); newTab(); newTab(); const a = POS.tabs.map((t, i) => tabNo(i)).join(','); closeTab(0); closeTab(0); const b = POS.tabs.map((t, i) => tabNo(i)).join(','); newTab(); return [a, b, POS.tabs.map((t, i) => tabNo(i)).join(',')]; });
   ok(JSON.stringify(tn) === '["1,2,3","1","1,2"]', 'Đóng Đơn 1, Đơn 2: đơn còn lại (trống) thành Đơn 1, mở thêm là Đơn 2 (' + JSON.stringify(tn) + ')');
   await v.evaluate(() => window.__say = '');
