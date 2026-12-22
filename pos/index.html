@@ -1023,10 +1023,13 @@ function weighOk(id) { const q = numQ($('#w-q').value); if (q <= 0) return toast
 
 function cartTotals() {
   const sub = POS.cart.reduce((s, l) => s + l.qty * l.price, 0);
-  const disc = Math.min(sub, POS.discPct ? Math.round(sub * POS.discount / 100) : POS.discount);
-  const total = Math.round(sub - disc);
+  const disc0 = Math.min(sub, POS.discPct ? Math.round(sub * POS.discount / 100) : POS.discount);
+  // Làm tròn xuống hàng nghìn: bỏ số lẻ hàng trăm (vd. 125.700 -> 125.000). Phần bỏ đi tính vào giảm giá
+  // để doanh thu, sổ quỹ và hóa đơn điện tử khớp đúng số khách trả.
+  const raw = Math.round(sub - disc0), round = raw >= 1000 ? raw % 1000 : 0;
+  const total = raw - round, disc = disc0 + round;
   const paid = POS.paid == null ? total : POS.paid;
-  return { sub, disc, total, paid };
+  return { sub, disc, total, paid, round };
 }
 function drawCartToggle() {
   const t = cartTotals(); const b = $('#cart-toggle'); if (!b) return;
@@ -1061,6 +1064,7 @@ function drawCart() {
     <div class="l"><span>Tổng tiền hàng</span><b>${money(t.sub)}</b></div>
     <div class="l"><span>Giảm giá <button class="btn sm" onclick="POS.discPct=!POS.discPct;POS.discount=0;POS.paid=null;drawCart()">${POS.discPct ? '%' : 'đ'}</button></span>
       <input class="in" inputmode="numeric" value="${POS.discPct ? POS.discount : money(POS.discount)}" onchange="POS.discount=POS.discPct?Math.min(100,numQ(this.value)):num(this.value);POS.paid=null;drawCart()"></div>
+    ${t.round ? `<div class="l"><span>Làm tròn (bỏ số lẻ)</span><b>-${money(t.round)}</b></div>` : ''}
     <div class="l"><span>Khách cần trả</span><span class="tot">${money(t.total)}</span></div>
     <div class="l"><span>Thanh toán</span><select class="in" onchange="POS.method=this.value;drawCart()">${Object.entries(METHODS).map(([k, v]) => `<option value="${k}" ${POS.method === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
     <div class="l"><span>Khách đưa</span><input class="in" inputmode="numeric" value="${money(t.paid)}" onfocus="this.select()" onchange="POS.paid=num(this.value);drawCart()"></div>
@@ -1105,7 +1109,7 @@ function checkout(print) {
   if (debt > 0 && !POS.cust) return alert('Khách trả thiếu ' + money(debt) + ' đ. Hãy chọn khách hàng để ghi nợ, hoặc nhập đủ tiền khách đưa.');
   const inv = {
     id: uid(), code: nextCode('HD'), date: Date.now(), cust: POS.cust,
-    items: POS.cart.map(l => ({ ...l })), sub: t.sub, disc: t.disc, total: t.total,
+    items: POS.cart.map(l => ({ ...l })), sub: t.sub, disc: t.disc, total: t.total, round: t.round,
     paid, given: t.paid, method: POS.method, debt, note: POS.note, status: 'done', staff: (curUser() || {}).name || '',
   };
   if (POS.buyer) inv.buyer = POS.buyer;
@@ -1158,7 +1162,8 @@ function printInvoice(id) {
     <table>${inv.items.map(l => `<tr><td colspan="3"><b>${esc(l.name)}</b></td></tr>
       <tr><td>${qty(l.qty)} ${esc(l.unit)}</td><td class="r">× ${money(l.price)}</td><td class="r">${money(l.qty * l.price)}</td></tr>`).join('')}</table><hr>
     <table><tr><td>Tổng tiền hàng</td><td class="r">${money(inv.sub)}</td></tr>
-      ${inv.disc ? `<tr><td>Giảm giá</td><td class="r">-${money(inv.disc)}</td></tr>` : ''}
+      ${inv.disc - (inv.round || 0) ? `<tr><td>Giảm giá</td><td class="r">-${money(inv.disc - (inv.round || 0))}</td></tr>` : ''}
+      ${inv.round ? `<tr><td>Làm tròn</td><td class="r">-${money(inv.round)}</td></tr>` : ''}
       <tr><td><b>KHÁCH CẦN TRẢ</b></td><td class="r"><b style="font-size:14px">${money(inv.total)}</b></td></tr>
       <tr><td>Khách đưa (${METHODS[inv.method]})</td><td class="r">${money(inv.given)}</td></tr>
       ${inv.given > inv.total ? `<tr><td>Tiền thừa</td><td class="r">${money(inv.given - inv.total)}</td></tr>` : ''}
@@ -1204,7 +1209,7 @@ function viewInvoice(id) {
     <div class="tw"><table class="t"><tr><th>Hàng</th><th class="right">SL</th><th class="right">Đơn giá</th><th class="right">Thành tiền</th></tr>
     ${i.items.map(l => `<tr><td>${esc(l.name)}</td><td class="right">${qty(l.qty)} ${esc(l.unit)}</td><td class="right">${money(l.price)}</td><td class="right">${money(l.qty * l.price)}</td></tr>`).join('')}</table></div>
     <table class="t" style="margin-top:10px"><tr><td>Tổng tiền hàng</td><td class="right">${money(i.sub)}</td></tr>
-    <tr><td>Giảm giá</td><td class="right">${money(i.disc)}</td></tr><tr><td><b>Khách cần trả</b></td><td class="right"><b>${money(i.total)}</b></td></tr>
+    <tr><td>Giảm giá</td><td class="right">${money(i.disc - (i.round || 0))}</td></tr>${i.round ? `<tr><td>Làm tròn</td><td class="right">${money(i.round)}</td></tr>` : ''}<tr><td><b>Khách cần trả</b></td><td class="right"><b>${money(i.total)}</b></td></tr>
     <tr><td>Đã trả (${METHODS[i.method]})</td><td class="right">${money(i.paid)}</td></tr><tr><td>Ghi nợ</td><td class="right">${money(i.debt)}</td></tr></table>
     ${i.note ? `<p>Ghi chú: ${esc(i.note)}</p>` : ''}${i.status === 'cancel' ? '<p class="tag bad">Hóa đơn đã hủy</p>' : ''}
     ${i.ei ? `<div class="card" style="margin-top:10px;padding:10px"><b>Hóa đơn điện tử:</b> ${i.ei.st === 'ok' ? `<span class="tag ok">Đã xuất</span> Ký hiệu ${esc(i.ei.series || '')} · Số ${esc(i.ei.no || '…')}${i.ei.code ? ' · Mã CQT ' + esc(i.ei.code) : ''} · Mã tra cứu <b>${esc(i.ei.tx || '')}</b>`
