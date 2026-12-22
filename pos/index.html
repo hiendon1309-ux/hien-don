@@ -633,6 +633,14 @@ function setCust(cid) {
     .replace(/[^a-z0-9.]+/g, ' ').trim().split(/\s+/).filter(Boolean).map(t => t.replace(/^\.+|\.+$/g, '')).filter(Boolean);
   const isNumTok = t => /^\d+(\.\d+)?$/.test(t) || t in DIG || t === 'muoi' || t === 'tram' || t === 'nua' || t === 'ruoi';
   const nameToks = name => toks(String(name).replace(/\([^)]*\)/g, ' '));
+  // Khớp gần đúng tên hàng khi máy nghe nhầm (vd. "gẹ", "nghe" -> "ghẹ"; "mựt" -> "mực"): so theo cách đọc gần giống,
+  // chỉ dùng khi không có hàng nào khớp đúng, và món đó luôn hiện màu cam để người bán xem lại.
+  const SK = w => w.replace(/^ngh/, 'ng').replace(/^gh/, 'g').replace(/^(tr|ch)/, 'c').replace(/^gi/, 'z').replace(/^[dr]/, 'z').replace(/^x/, 's').replace(/^[kq]/, 'c').replace(/^ph/, 'f')
+    .replace(/y/g, 'i').replace(/(ch|c)$/, 't').replace(/(nh|ng)$/, 'n');
+  const lev1 = (a, b) => { if (Math.abs(a.length - b.length) > 1) return false; let i = 0; while (i < a.length && a[i] === b[i]) i++; return a.slice(i + 1) === b.slice(i + 1) || a.slice(i) === b.slice(i + 1) || a.slice(i + 1) === b.slice(i); };
+  const NOFUZZ = new Set(['toi', 'minh', 'cho', 'nay', 'kia', 'day', 'do', 'thoi', 'co', 'khong', 'ok', 'oke', 'xong', 'het', 'dung', 'sai', 'xin', 'gui', 'cua', 'nhe', 'nha', 'hang', 'don', 'moi', 'tien', 'mat', 'chuyen', 'khoan', 'thanh', 'toan', 'in', 'so', 'ma', 'gia', 'bao', 'nhieu', 'tong', 'cong', 'tat', 'ca', 'cai', 'ruoi', 'phay', 'linh', 'le']);
+  const near = (w, n) => w === n || (!NOFUZZ.has(w) && !FILL.has(w) && !isNumTok(w) && !UNIT[w] && !COUNT.includes(w) && !SAY[w]
+    && (SK(w) === SK(n) || (Math.max(w.length, n.length) >= 3 && lev1(SK(w), SK(n)))));
 
   // Đọc một số (chữ hoặc số) từ vị trí i. Trả về { v, j } hoặc null.
   function readNum(t, i) {
@@ -685,22 +693,24 @@ function setCust(cid) {
     for (let i = 0; i < t.length;) {
       // "mã 5", "mã số 12": chọn theo mã hàng dạng số
       if (t[i] === 'ma') { const k = t[i + 1] === 'so' ? i + 2 : i + 1, n = readNum(t, k); const p = n && Number.isInteger(n.v) && products.find(x => /^\d+$/.test(x.code || '') && +x.code === n.v); if (p) { hits.push({ i, j: n.j, cands: [p], exact: true }); i = n.j; continue; } }
-      let best = [], bs = 0, bl = 0;
-      for (const x of P) {
-        if (x.n[0] !== t[i]) continue;
+      const scan = eq => { let best = [], bs = 0, bl = 0; for (const x of P) {
+        if (!eq(t[i], x.n[0])) continue;
         let a = 1, b = 1, last = i + 1;
         while (a < x.n.length && b < 6 && i + b < t.length) {
-          const k = x.n.indexOf(t[i + b], a);
+          let k = -1; for (let z = a; z < x.n.length; z++) if (eq(t[i + b], x.n[z])) { k = z; break; }
           if (k < 0) break;
           a = k + 1; b++; last = i + b;
         }
         const sc = b; // số từ khớp
         if (sc > bs || (sc === bs && last > bl)) { best = [x]; bs = sc; bl = last; } else if (sc === bs && last === bl) best.push(x);
-      }
+      } return { best, bs, bl }; };
+      let { best, bs, bl } = scan((w, n) => w === n), fuzzy = false;
+      // Không khớp đúng, hoặc chỉ khớp được một phần tên: thử khớp gần đúng, nếu khớp được nhiều từ hơn thì dùng.
+      if (!best.length || best.every(x => x.n.length > bs)) { const f = scan(near); if (f.best.length && f.bs > bs) { ({ best, bs, bl } = f); fuzzy = true; } }
       if (!best.length) { i++; continue; }
       // Khớp đủ cả tên thì ưu tiên; còn lại ưu tiên tên ngắn hơn.
       best.sort((a, b) => (a.n.length === bs ? 0 : 1) - (b.n.length === bs ? 0 : 1) || a.n.length - b.n.length || a.p.name.localeCompare(b.p.name));
-      hits.push({ i, j: bl, cands: best.map(x => x.p), exact: (best.length === 1 && (bs >= 2 || best[0].n.length === bs)) || (best[0].n.length === bs && best[1].n.length !== bs) });
+      hits.push({ i, j: bl, cands: best.map(x => x.p), exact: !fuzzy && ((best.length === 1 && (bs >= 2 || best[0].n.length === bs)) || (best[0].n.length === bs && best[1].n.length !== bs)) });
       i = bl;
     }
     // Gán số lượng theo thứ tự nói: số nói sau tên thuộc món vừa nói ("tôm sú 2 cân"),
@@ -781,7 +791,7 @@ const Voice = (() => {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   let rec = null, text = '', steps = [], rest = [], cdTimer = null;
   const active = () => DB.products.filter(p => p.active !== false);
-  const waitS = () => +(STORE.getItem('akpos_vwait') || 3);
+  const waitS = () => +(STORE.getItem('akpos_vwait1') || 1); // mặc định im lặng 1 giây là dừng nghe
   const AUTO = 3; // giây đếm ngược trước khi tự làm
   function start() {
     stopCd();
@@ -812,7 +822,7 @@ const Voice = (() => {
     };
     modal('🎤 Đang nghe…', `<p class="mut small">Nói tên hàng và số lượng, ví dụ: <i>“tôm sú hai cân rưỡi, ngao trắng ba cân”</i>.<br>Nhiều đơn: <i>“đơn 1 tôm thẻ nửa cân, đơn 2 một cân”</i>, <i>“thanh toán đơn 1”</i>, <i>“thanh toán và in đơn 2”</i>, <i>“đơn mới …”</i>.</p>
       <div id="vc-live" style="font-size:22px;min-height:80px;padding:12px;border-radius:10px;background:#f1f5f9">…</div>
-      <label class="small mut" style="display:block;margin-top:8px">Nói xong, im lặng <select onchange="STORE.setItem('akpos_vwait',this.value)">${[2, 3, 5].map(v => `<option value="${v}" ${v === waitS() ? 'selected' : ''}>${v} giây</option>`).join('')}</select> thì dừng nghe (hoặc bấm Xong).</label>`,
+      <label class="small mut" style="display:block;margin-top:8px">Nói xong, im lặng <select onchange="STORE.setItem('akpos_vwait1',this.value)">${[1, 2, 3, 5].map(v => `<option value="${v}" ${v === waitS() ? 'selected' : ''}>${v} giây</option>`).join('')}</select> thì dừng nghe (hoặc bấm Xong).</label>`,
       `<button class="btn" onclick="Voice.cancel()">Hủy</button><button class="btn pri big" onclick="Voice.stop()">Xong</button>`);
     try { r.start(); } catch (e) { rec = null; review('', 'Không bật được micro: ' + (e.message || e)); }
   }
