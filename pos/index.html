@@ -184,8 +184,13 @@ table.pl td,table.pl th{white-space:nowrap}
 .rc .c{text-align:center}.rc .r{text-align:right}
 .rc table{width:100%;border-collapse:collapse}
 .rc td{padding:1px 0;vertical-align:top}
-.rc hr{border:0;border-top:1px dashed #000;margin:3px 0}
-.rc h3{margin:2px 0;font-size:15px}
+.rc hr{border:0;border-top:1px dashed #000;margin:4px 0}
+.rc h3{margin:2px 0;font-size:18px;letter-spacing:.5px;text-transform:uppercase}
+.rc .sm{font-size:11px}
+.rc .logo{display:block;margin:0 auto 2px;max-width:60%;max-height:18mm}
+.rc .it td{padding:0}.rc .it .nm td{padding-top:3px}
+.rc td.amt{text-align:right;white-space:nowrap;width:32%;vertical-align:bottom}
+.rc .tot td{border-top:1.5px solid #000;padding-top:3px;font-size:16px;font-weight:700}
 </style>
 </head>
 <body>
@@ -1157,23 +1162,23 @@ function printInvoice(id) {
   // Phiếu in gọn: chỉ giữ thông tin cửa hàng, món, số tiền, nợ, hóa đơn điện tử (để khách tra cứu) và mã QR.
   const dsc = inv.disc - (inv.round || 0) > 0; // có giảm giá tay thì ghi cả phần làm tròn vào giảm giá cho khớp số
   $('#print').innerHTML = `<div class="rc" style="width:${w}">
-    <div class="c"><h3>${esc(s.name)}</h3>${[s.address, s.phone ? 'ĐT: ' + s.phone : ''].filter(Boolean).map(esc).join(' · ')}</div>
-    <hr><div class="c"><b>HÓA ĐƠN ${inv.code}</b> · ${dtStr(inv.date)}</div>
+    <div class="c">${s.logo ? `<img class="logo" src="${esc(s.logo)}" alt="">` : ''}<h3>${esc(s.name)}</h3>${s.address ? `<div class="sm">${esc(s.address)}</div>` : ''}${s.phone ? `<div class="sm">ĐT: ${esc(s.phone)}</div>` : ''}</div>
+    <hr><table><tr><td><b>Số ${inv.code}</b></td><td class="r">${dtStr(inv.date)}</td></tr></table>
     ${c ? `<div>Khách: ${esc(c.name)}${c.phone ? ' – ' + esc(c.phone) : ''}</div>` : ''}
     ${inv.status === 'cancel' ? '<div class="c"><b>*** ĐÃ HỦY ***</b></div>' : ''}<hr>
-    <table>${inv.items.map(l => `<tr><td><b>${esc(l.name)}</b><br>${qty(l.qty)} ${esc(l.unit)} × ${money(l.price)}</td><td class="r" style="vertical-align:bottom">${money(l.qty * l.price)}</td></tr>`).join('')}</table><hr>
-    <table>${dsc ? `<tr><td>Tiền hàng</td><td class="r">${money(inv.sub)}</td></tr><tr><td>Giảm giá</td><td class="r">-${money(inv.disc)}</td></tr>` : ''}
-      <tr><td><b>Tổng tiền hàng${METHODS[inv.method] ? ' (' + METHODS[inv.method] + ')' : ''}</b></td><td class="r"><b style="font-size:14px">${money(inv.total)}</b></td></tr>
-      ${inv.method === 'cash' && inv.given > 0 ? `<tr><td>Khách đưa</td><td class="r">${money(inv.given)}</td></tr>${inv.given > inv.total ? `<tr><td>Tiền thừa</td><td class="r">${money(inv.given - inv.total)}</td></tr>` : ''}` : ''}
-      ${inv.debt ? `<tr><td>Còn nợ</td><td class="r">${money(inv.debt)}</td></tr>` : ''}
-      ${c && c.debt ? `<tr><td>Tổng nợ hiện tại</td><td class="r">${money(c.debt)}</td></tr>` : ''}</table>
+    <table class="it">${inv.items.map(l => `<tr class="nm"><td colspan="2"><b>${esc(l.name)}</b></td></tr><tr><td>${qty(l.qty)} ${esc(l.unit)} × ${money(l.price)}</td><td class="amt">${money(l.qty * l.price)}</td></tr>`).join('')}</table><hr>
+    <table>${dsc ? `<tr><td>Tiền hàng</td><td class="amt">${money(inv.sub)}</td></tr><tr><td>Giảm giá</td><td class="amt">-${money(inv.disc)}</td></tr>` : ''}
+      <tr class="tot"><td>Tổng tiền hàng${METHODS[inv.method] ? `<div class="sm" style="font-weight:400">${METHODS[inv.method]}</div>` : ''}</td><td class="amt">${money(inv.total)}</td></tr>
+      ${inv.method === 'cash' && inv.given > 0 ? `<tr><td>Khách đưa</td><td class="amt">${money(inv.given)}</td></tr>${inv.given > inv.total ? `<tr><td>Tiền thừa</td><td class="amt">${money(inv.given - inv.total)}</td></tr>` : ''}` : ''}
+      ${inv.debt ? `<tr><td>Còn nợ</td><td class="amt">${money(inv.debt)}</td></tr>` : ''}
+      ${c && c.debt ? `<tr><td>Tổng nợ hiện tại</td><td class="amt">${money(c.debt)}</td></tr>` : ''}</table>
     ${inv.note ? `<div>Ghi chú: ${esc(inv.note)}</div>` : ''}
-    ${inv.ei && inv.ei.st === 'ok' ? `<hr><div>HĐĐT: ${esc(inv.ei.series || '')}${inv.ei.no ? ' · Số ' + esc(inv.ei.no) : ''}${inv.ei.code ? ' · Mã CQT ' + esc(inv.ei.code) : ''}</div>
-      ${inv.buyer && inv.buyer.taxcode ? `<div>${esc(inv.buyer.legalName || '')} – MST ${esc(inv.buyer.taxcode)}</div>` : ''}
-      <div>Tra cứu: ${EI_LOOKUP.replace('https://', '')} · Mã: <b>${esc(inv.ei.tx || '')}</b></div>` : inv.ei && inv.status === 'done' ? '<hr><div class="c small">Hóa đơn điện tử đang được gửi, tra cứu sau</div>' : ''}
+    ${inv.ei && inv.ei.st === 'ok' ? `<hr><div class="sm">HĐĐT: ${esc(inv.ei.series || '')}${inv.ei.no ? ' · Số ' + esc(inv.ei.no) : ''}${inv.ei.code ? ' · Mã CQT ' + esc(inv.ei.code) : ''}</div>
+      ${inv.buyer && inv.buyer.taxcode ? `<div class="sm">${esc(inv.buyer.legalName || '')} – MST ${esc(inv.buyer.taxcode)}</div>` : ''}
+      <div class="sm">Tra cứu: ${EI_LOOKUP.replace('https://', '')} · Mã: <b>${esc(inv.ei.tx || '')}</b></div>` : inv.ei && inv.status === 'done' ? '<hr><div class="c small">Hóa đơn điện tử đang được gửi, tra cứu sau</div>' : ''}
     ${qa ? `<hr><div class="c"><b>QUÉT MÃ ĐỂ CHUYỂN KHOẢN</b><br><img id="rc-qr" src="${qrUrl(qa, inv.code, 'qr_only')}" style="width:42mm;max-width:90%;margin:4px auto;display:block" alt="">
       <div>Số tiền: <b>${money(qa)} đ</b></div><div>${esc(s.bankName || '')}</div><div>STK: ${esc(s.bankAcc)} – ${esc(s.bankBin)}</div><div>Nội dung: ${inv.code}</div></div>` : ''}
-    ${s.footer ? `<hr><div class="c">${esc(s.footer)}</div>` : ''}</div>`;
+    ${s.footer ? `<hr><div class="c"><i>${esc(s.footer)}</i></div>` : ''}</div>`;
   // Chờ ảnh QR tải xong (tối đa 5 giây) rồi mới in; mất mạng thì in không có mã.
   const img = $('#rc-qr');
   if (!img || img.complete) return setTimeout(() => window.print(), 100);
