@@ -2139,6 +2139,9 @@ const EI_LOOKUP = 'https://www.meinvoice.vn/tra-cuu';
 const EI = (() => {
   const cfg = () => DB.settings.ei || {};
   const on = () => !!(cfg().on && cfg().series);
+  // Ký hiệu đang lưu không nằm trong danh sách MISA trả về (vd. đổi từ tài khoản chạy thử sang tài khoản thật).
+  const stale = () => { const c = cfg(); return !!(c.series && Array.isArray(c.avail) && !c.avail.includes(c.series)); };
+  const badSeries = s => `Ký hiệu ${s} không có trong tài khoản MISA đang dùng. Vào Cài đặt → Hóa đơn điện tử: bấm Kết nối MISA, chọn lại ký hiệu rồi bấm Lưu`;
   let chain = Promise.resolve();
   const enqueue = f => (chain = chain.then(f, f));
   function want(inv) {
@@ -2154,7 +2157,9 @@ const EI = (() => {
   }
   async function send(inv) {
     const e = inv.ei; if (!e || e.st === 'ok' || inv.status !== 'done') return;
+    if (stale()) { if (e.st !== 'err' || e.err !== badSeries(cfg().series)) { Object.assign(e, { st: 'err', err: badSeries(cfg().series), retry: true, n: 0 }); save(); paint(); } return; }
     let r; try { r = await Sync.fn('meinvoice', { action: 'publish', sale: saleOf(inv) }); } catch (x) { r = { ok: false, error: x.message || String(x), retry: true }; }
+    if (!r.ok && /InvoiceTemplateNotExist/.test(r.error || '')) r.error = badSeries(cfg().series);
     const cur = DB.invoices.find(i => i.id === inv.id); if (!cur || !cur.ei) return; // dữ liệu có thể đã được tải lại khi đang gửi
     if (r.ok) Object.assign(cur.ei, { st: 'ok', tx: r.tx, no: r.no, code: r.code, series: r.series, err: '', at: Date.now() });
     else Object.assign(cur.ei, { st: 'err', err: r.error || 'Lỗi', retry: !!r.retry, n: (cur.ei.n || 0) + 1 });
@@ -2194,6 +2199,13 @@ const EI = (() => {
   const tag = inv => !inv.ei ? '' : inv.ei.st === 'ok' ? ' <span class="tag ok">HĐĐT</span>' : inv.ei.st === 'err' ? ' <span class="tag bad">Lỗi HĐĐT</span>' : ' <span class="tag warn">Chờ HĐĐT</span>';
   // ---- Cài đặt ----
   let tpl = null;
+  // Nhận danh sách ký hiệu từ MISA; báo rõ nếu trống hoặc ký hiệu cũ không còn dùng được.
+  function gotSeries(list) {
+    tpl = list || []; const c = cfg();
+    DB.settings.ei = { ...c, avail: tpl.map(t => t.series) }; save();
+    return !tpl.length ? 'Đã đăng nhập MISA nhưng tài khoản này CHƯA CÓ ký hiệu hóa đơn nào trong năm nay, nên chưa xuất hóa đơn được. Hãy vào meInvoice tạo mẫu hóa đơn máy tính tiền (hoặc nhờ MISA tạo giúp), rồi bấm Kết nối lại.'
+      : stale() ? `Ký hiệu cũ ${c.series} không có trong tài khoản này. Hãy chọn ký hiệu mới ở mục 2 rồi bấm Lưu.` : '';
+  }
   function card() {
     const box = document.getElementById('ei-box'); if (!box || !Sync.on()) return;
     Sync.fn('meinvoice', { action: 'info' }).then(r => { window._eiInfo = r; draw(); }).catch(x => { box.innerHTML = `<p class="small" style="color:var(--bad)">Chưa kết nối được máy chủ hóa đơn: ${esc(x.message || x)}</p>`; });
@@ -2201,7 +2213,7 @@ const EI = (() => {
   function draw() {
     const box = document.getElementById('ei-box'), r = window._eiInfo || {}; if (!box) return;
     const c = cfg(), pw = (id, ph) => `<input id="${id}" class="in" type="password" autocomplete="new-password" placeholder="${ph}">`;
-    const series = tpl || (r.series ? [{ series: r.series, templateNo: r.templateNo, name: '', mtt: r.series.charAt(4) === 'M' }] : []);
+    const series = tpl || (stale() ? [] : r.series ? [{ series: r.series, templateNo: r.templateNo, name: '', mtt: r.series.charAt(4) === 'M' }] : []);
     box.innerHTML = `
       <details ${r.configured ? '' : 'open'}><summary style="cursor:pointer"><b>1. Tài khoản MISA</b> ${r.configured ? `<span class="tag ok">Đã lưu · MST ${esc(r.taxcode)}</span>` : '<span class="tag warn">Chưa kết nối</span>'}</summary>
         <p class="small mut">ClientID và ClientSecret lấy ở <b>developer.misa.vn</b> (Tạo ứng dụng → Gửi yêu cầu tích hợp meInvoice → Lấy thông tin xác thực). Tài khoản và mật khẩu là tài khoản đăng nhập <b>meInvoice</b>. Các thông tin này được gửi thẳng lên máy chủ của cửa hàng, không lưu trên máy này.</p>
@@ -2214,6 +2226,7 @@ const EI = (() => {
         <div id="ei-2fa"></div>
         <button class="btn pri" onclick="EI.connect()">Kết nối MISA & lấy ký hiệu hóa đơn</button></details>
       ${r.configured ? `<div style="margin-top:14px"><b>2. Xuất hóa đơn</b>
+        ${stale() ? `<p class="small" id="ei-stale" style="color:var(--bad)"><b>Chưa xuất được hóa đơn:</b> ${c.avail.length ? `ký hiệu cũ ${esc(c.series)} không có trong tài khoản MISA này. Chọn ký hiệu bên dưới (nếu trống, bấm Kết nối MISA) rồi bấm <b>Lưu</b>.` : 'tài khoản MISA này chưa có ký hiệu hóa đơn nào. Tạo mẫu hóa đơn máy tính tiền trên meInvoice, rồi bấm Kết nối MISA lại.'}</p>` : ''}
         <div class="grid2"><label class="f"><span>Ký hiệu hóa đơn</span><select id="ei-series" class="in">${series.map(t => `<option value="${esc(t.series)}" data-t="${esc(t.templateNo || '')}" ${t.series === (c.series || r.series) ? 'selected' : ''}>${esc(t.series)}${t.mtt ? ' – máy tính tiền' : ''}${t.name ? ' – ' + esc(t.name) : ''}</option>`).join('') || '<option value="">Bấm “Kết nối MISA” để tải ký hiệu</option>'}</select></label>
         <label class="f"><span>Thuế suất GTGT (hóa đơn ký hiệu bắt đầu bằng 1)</span><select id="ei-vat" class="in">${EI_VATS.map(([v, l]) => `<option value="${v}" ${(c.vat || r.vat || 'KCT') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
         <label class="f"><span>Xuất hóa đơn điện tử cho</span><select id="ei-mode" class="in">${Object.entries(EI_MODES).map(([k, l]) => `<option value="${k}" ${(c.mode || 'all') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
@@ -2231,13 +2244,13 @@ const EI = (() => {
       const r = await Sync.fn('meinvoice', { action: 'setup', cfg: f });
       if (r.need2fa) { $('#ei-2fa').innerHTML = `<p class="small">${esc(r.error)}</p><div class="row"><input id="ei-otp" class="in" style="max-width:160px" inputmode="numeric" placeholder="Mã xác thực"><button class="btn pri" onclick="EI.twofa()">Xác nhận</button></div>`; return; }
       if (!r.ok) return alert('Không kết nối được MISA: ' + r.error);
-      tpl = r.templates || []; toast('Đã kết nối MISA');
+      const note = gotSeries(r.templates); toast('Đã kết nối MISA');
       window._eiInfo = (await Sync.fn('meinvoice', { action: 'info' })); draw();
-      if (!tpl.length) alert('Đã đăng nhập MISA nhưng chưa có ký hiệu hóa đơn nào trong năm nay. Hãy đăng ký ký hiệu hóa đơn máy tính tiền trên meInvoice trước.');
+      if (note) alert(note);
     } catch (x) { alert('Không kết nối được: ' + (x.message || x)); }
   }
   async function twofa() {
-    try { const r = await Sync.fn('meinvoice', { action: 'twofa', code: $('#ei-otp').value }); if (!r.ok) return alert(r.error); tpl = r.templates || []; window._eiInfo = await Sync.fn('meinvoice', { action: 'info' }); draw(); toast('Đã xác thực MISA'); }
+    try { const r = await Sync.fn('meinvoice', { action: 'twofa', code: $('#ei-otp').value }); if (!r.ok) return alert(r.error); const note = gotSeries(r.templates); window._eiInfo = await Sync.fn('meinvoice', { action: 'info' }); draw(); toast('Đã xác thực MISA'); if (note) alert(note); }
     catch (x) { alert(x.message || x); }
   }
   async function saveCfg() {
@@ -2247,7 +2260,7 @@ const EI = (() => {
     if (en && series.charAt(4) !== 'M' && !confirmBox(`Ký hiệu ${series} không phải hóa đơn máy tính tiền (ký tự thứ 5 không phải M). Hóa đơn thường cần chữ ký số HSM. Vẫn dùng ký hiệu này?`)) return;
     try {
       const r = await Sync.fn('meinvoice', { action: 'series', series, templateNo, vat }); if (!r.ok) return alert(r.error);
-      DB.settings.ei = { on: en, mode, series }; save(); toast(en ? 'Đã bật hóa đơn điện tử' : 'Đã lưu (chưa bật)'); render();
+      DB.settings.ei = { ...cfg(), on: en, mode, series }; save(); toast(en ? 'Đã bật hóa đơn điện tử' : 'Đã lưu (chưa bật)'); render();
     } catch (x) { alert(x.message || x); }
   }
   async function view(id) {

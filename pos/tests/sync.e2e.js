@@ -20,7 +20,7 @@ const srv = http.createServer((q, r) => {
       if (!t || t.kind !== 'a') return send(r, 401, { message: 'JWT expired' });
       const b = JSON.parse(body || '{}'); EI.calls.push(b); const c = EI.cfg[t.uid] || (EI.cfg[t.uid] = {});
       if (b.action === 'info') return send(r, 200, { ok: true, configured: !!c.taxcode, taxcode: c.taxcode || '', username: c.username || '', series: c.series || '', vat: c.vat || '', hasClient: !!c.clientId });
-      if (b.action === 'setup') { if (b.cfg.password === 'sai') return send(r, 200, { ok: false, error: 'InvalidCredentials – Sai thông tin đăng nhập' }); Object.assign(c, b.cfg); return send(r, 200, { ok: true, templates: [{ series: '2C26MAA', templateNo: '2', name: 'HĐ bán hàng', mtt: true }, { series: '1C26TAA', templateNo: '1', name: 'HĐ GTGT', mtt: false }] }); }
+      if (b.action === 'setup') { if (b.cfg.password === 'sai') return send(r, 200, { ok: false, error: 'InvalidCredentials – Sai thông tin đăng nhập' }); Object.assign(c, b.cfg); if (EI.tpl) return send(r, 200, { ok: true, templates: EI.tpl }); return send(r, 200, { ok: true, templates: [{ series: '2C26MAA', templateNo: '2', name: 'HĐ bán hàng', mtt: true }, { series: '1C26TAA', templateNo: '1', name: 'HĐ GTGT', mtt: false }] }); }
       if (b.action === 'series') { Object.assign(c, { series: b.series, vat: b.vat }); return send(r, 200, { ok: true }); }
       if (b.action === 'publish') { if (EI.fail) return send(r, 200, { ok: false, error: 'Mất kết nối MISA', retry: true }); const n = ++EI.n; return send(r, 200, { ok: true, tx: 'TX' + n, no: String(n).padStart(8, '0'), code: 'M2-26-AB-' + n, series: c.series }); }
       if (b.action === 'status') return send(r, 200, { ok: true, code: 'M2-26-AB' });
@@ -293,6 +293,18 @@ const eq = (a, b, m) => ok(a === b || Math.abs(a - b) < 1e-6, `${m} (được ${
   ok(await B.evaluate(id => { const i = DB.invoices.find(x => x.id === id); return i && i.ei && i.ei.st === 'ok'; }, last.id), 'Máy khác thấy trạng thái HĐĐT qua đồng bộ');
   const nPub = EI.calls.filter(c => c.action === 'publish').length; await B.evaluate(() => EI.run()); await B.waitForTimeout(300);
   eq(EI.calls.filter(c => c.action === 'publish').length, nPub, 'Máy khác không gửi trùng hóa đơn đã xuất');
+
+  // Đổi sang tài khoản MISA khác (thử -> thật): ký hiệu cũ không còn, tài khoản mới chưa có rồi có ký hiệu
+  const reconnect = async () => { await go(A, 'cai-dat'); await A.waitForSelector('#ei-box summary', { timeout: 5000 }); await A.evaluate(() => { document.querySelector('#ei-box details').open = true; window.__al = ''; }); await A.click('text=Kết nối MISA & lấy ký hiệu hóa đơn'); await A.waitForTimeout(400); };
+  EI.tpl = []; await reconnect();
+  ok((await A.evaluate(() => window.__al)).includes('CHƯA CÓ ký hiệu') && await A.isVisible('#ei-stale'), 'Tài khoản MISA mới chưa có ký hiệu: báo rõ');
+  await sell(A, 'Ngao trắng', 1); await A.waitForTimeout(400);
+  last = await A.evaluate(() => DB.invoices[DB.invoices.length - 1]);
+  ok(last.ei.st === 'err' && last.ei.err.includes('2C26MAA không có trong tài khoản') && EI.calls.filter(c => c.action === 'publish').length === nPub, 'Ký hiệu cũ: không gửi sang MISA, ghi rõ lý do');
+  EI.tpl = [{ series: '2C26MKK', templateNo: '2', name: '', mtt: true }]; await reconnect();
+  ok((await A.evaluate(() => window.__al)).includes('Ký hiệu cũ 2C26MAA'), 'Ký hiệu cũ không còn: nhắc chọn lại');
+  await A.click('#ei-box >> button:text-is("Lưu")'); await A.waitForTimeout(300); await A.evaluate(() => EI.run()); await A.waitForTimeout(400);
+  ok(await A.evaluate(id => { const i = DB.invoices.find(x => x.id === id); return i.ei.st === 'ok' && i.ei.series === '2C26MKK' && !document.querySelector('#ei-stale'); }, last.id), 'Chọn ký hiệu mới: hóa đơn chờ tự gửi lại');
 
   ok(errs.length === 0, 'Không có lỗi JavaScript' + (errs.length ? ': ' + errs.join(' | ') : ''));
   console.log(`\nKết quả: ${pass} đạt, ${fail} lỗi`);
