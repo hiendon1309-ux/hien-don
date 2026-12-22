@@ -1164,7 +1164,7 @@ function printInvoice(id) {
     <table>${inv.items.map(l => `<tr><td><b>${esc(l.name)}</b><br>${qty(l.qty)} ${esc(l.unit)} × ${money(l.price)}</td><td class="r" style="vertical-align:bottom">${money(l.qty * l.price)}</td></tr>`).join('')}</table><hr>
     <table>${dsc ? `<tr><td>Tiền hàng</td><td class="r">${money(inv.sub)}</td></tr><tr><td>Giảm giá</td><td class="r">-${money(inv.disc)}</td></tr>` : ''}
       <tr><td><b>Tổng tiền hàng</b></td><td class="r"><b style="font-size:14px">${money(inv.total)}</b></td></tr>
-      ${inv.given > inv.total ? `<tr><td>Tiền thừa</td><td class="r">${money(inv.given - inv.total)}</td></tr>` : ''}
+      ${inv.method === 'cash' && inv.given > 0 ? `<tr><td>Khách đưa</td><td class="r">${money(inv.given)}</td></tr>${inv.given > inv.total ? `<tr><td>Tiền thừa</td><td class="r">${money(inv.given - inv.total)}</td></tr>` : ''}` : ''}
       ${inv.debt ? `<tr><td>Còn nợ</td><td class="r">${money(inv.debt)}</td></tr>` : ''}
       ${c && c.debt ? `<tr><td>Tổng nợ hiện tại</td><td class="r">${money(c.debt)}</td></tr>` : ''}</table>
     ${inv.note ? `<div>Ghi chú: ${esc(inv.note)}</div>` : ''}
