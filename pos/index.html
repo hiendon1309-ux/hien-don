@@ -1072,8 +1072,8 @@ function drawCart() {
     ${t.round ? `<div class="l"><span>Làm tròn (bỏ số lẻ)</span><b>-${money(t.round)}</b></div>` : ''}
     <div class="l"><span>Khách cần trả</span><span class="tot">${money(t.total)}</span></div>
     <div class="l"><span>Thanh toán</span><select class="in" onchange="POS.method=this.value;drawCart()">${Object.entries(METHODS).map(([k, v]) => `<option value="${k}" ${POS.method === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
-    <div class="l"><span>Khách đưa</span><input class="in" inputmode="numeric" value="${money(t.paid)}" onfocus="this.select()" onchange="POS.paid=num(this.value);drawCart()"></div>
-    ${t.paid > t.total ? `<div class="l"><span>Tiền thừa trả khách</span><b style="color:var(--ok)">${money(t.paid - t.total)}</b></div>` : ''}
+    <div class="l"><span>Khách đưa</span><input class="in" inputmode="numeric" value="${money(t.paid)}" onfocus="this.select()" oninput="chgLive(this.value,${t.total})" onchange="POS.paid=num(this.value);drawCart()"></div>
+    ${POS.method === 'cash' ? `<div class="l" id="chg-row" style="font-size:20px${t.paid > t.total ? '' : ';display:none'}"><span><b>Trả lại khách</b></span><b id="chg" style="color:var(--ok);font-size:24px">${money(Math.max(0, t.paid - t.total))}</b></div>` : ''}
     ${t.paid < t.total ? `<div class="l"><span>Còn nợ</span><b style="color:var(--bad)">${money(t.total - t.paid)}</b></div>` : ''}
     <input class="in" placeholder="Ghi chú đơn hàng" value="${esc(POS.note)}" onchange="POS.note=this.value">
     ${window.EI && EI.on() ? `<div class="row small"><button class="btn sm" onclick="buyerForm()">🧾 ${(DB.settings.ei || {}).mode === 'ask' ? 'Xuất HĐĐT' : 'HĐ công ty'}</button><span class="mut">${POS.buyer ? (POS.buyer.taxcode ? 'MST ' + esc(POS.buyer.taxcode) + ' · ' + esc(POS.buyer.legalName || '') : 'Xuất hóa đơn điện tử' + (POS.buyer.name ? ' · ' + esc(POS.buyer.name) : '')) : (DB.settings.ei || {}).mode === 'ask' ? 'Không xuất HĐĐT' : 'Khách lẻ'}</span></div>` : ''}
@@ -1154,6 +1154,11 @@ function showQR(amount, info) {
 }
 
 /* ============ IN HÓA ĐƠN ============ */
+// Khách đưa tiền mặt: tính ngay số tiền trả lại khách khi nhân viên đang gõ
+function chgLive(v, total) {
+  const row = document.getElementById('chg-row'), el = document.getElementById('chg'); if (!row || !el) return;
+  const d = num(v) - total; row.style.display = d > 0 ? '' : 'none'; el.textContent = money(Math.max(0, d));
+}
 function printInvoice(id) {
   const inv = DB.invoices.find(i => i.id === id); if (!inv) return;
   const s = DB.settings; const c = partner(inv.cust);
@@ -1169,7 +1174,7 @@ function printInvoice(id) {
     <table class="it">${inv.items.map(l => `<tr class="nm"><td colspan="2"><b>${esc(l.name)}</b></td></tr><tr><td>${qty(l.qty)} ${esc(l.unit)} × ${money(l.price)}</td><td class="amt">${money(l.qty * l.price)}</td></tr>`).join('')}</table><hr>
     <table>${dsc ? `<tr><td>Tiền hàng</td><td class="amt">${money(inv.sub)}</td></tr><tr><td>Giảm giá</td><td class="amt">-${money(inv.disc)}</td></tr>` : ''}
       <tr class="tot"><td>Tổng tiền hàng${METHODS[inv.method] ? `<div class="sm" style="font-weight:400">${METHODS[inv.method]}</div>` : ''}</td><td class="amt">${money(inv.total)}</td></tr>
-      ${inv.method === 'cash' && inv.given > 0 ? `<tr><td>Khách đưa</td><td class="amt">${money(inv.given)}</td></tr>${inv.given > inv.total ? `<tr><td>Tiền thừa</td><td class="amt">${money(inv.given - inv.total)}</td></tr>` : ''}` : ''}
+      ${inv.method === 'cash' && inv.given > 0 ? `<tr><td>Khách đưa</td><td class="amt">${money(inv.given)}</td></tr>${inv.given > inv.total ? `<tr><td><b>Trả lại khách</b></td><td class="amt"><b>${money(inv.given - inv.total)}</b></td></tr>` : ''}` : ''}
       ${inv.debt ? `<tr><td>Còn nợ</td><td class="amt">${money(inv.debt)}</td></tr>` : ''}
       ${c && c.debt ? `<tr><td>Tổng nợ hiện tại</td><td class="amt">${money(c.debt)}</td></tr>` : ''}</table>
     ${inv.note ? `<div>Ghi chú: ${esc(inv.note)}</div>` : ''}
