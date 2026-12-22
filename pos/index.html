@@ -183,8 +183,8 @@ table.pl td,table.pl th{white-space:nowrap}
 .rc{font-family:Arial,sans-serif;color:#000;font-size:12px;padding:6px 8px}
 .rc .c{text-align:center}.rc .r{text-align:right}
 .rc table{width:100%;border-collapse:collapse}
-.rc td{padding:2px 0;vertical-align:top}
-.rc hr{border:0;border-top:1px dashed #000;margin:5px 0}
+.rc td{padding:1px 0;vertical-align:top}
+.rc hr{border:0;border-top:1px dashed #000;margin:3px 0}
 .rc h3{margin:2px 0;font-size:15px}
 </style>
 </head>
@@ -1154,28 +1154,26 @@ function printInvoice(id) {
   const s = DB.settings; const c = partner(inv.cust);
   const w = s.paper == 58 ? '54mm' : s.paper == 'A5' ? '140mm' : '76mm';
   const qa = invQRAmount(inv);
+  // Phiếu in gọn: chỉ giữ thông tin cửa hàng, món, số tiền, nợ, hóa đơn điện tử (để khách tra cứu) và mã QR.
+  const dsc = inv.disc - (inv.round || 0) > 0; // có giảm giá tay thì ghi cả phần làm tròn vào giảm giá cho khớp số
   $('#print').innerHTML = `<div class="rc" style="width:${w}">
-    <div class="c"><h3>${esc(s.name)}</h3>${s.address ? `<div>${esc(s.address)}</div>` : ''}${s.phone ? `<div>ĐT: ${esc(s.phone)}</div>` : ''}</div>
-    <hr><div class="c"><b style="font-size:14px">HÓA ĐƠN BÁN HÀNG</b><div>Số: ${inv.code}</div><div>${dtStr(inv.date)}</div></div>
-    <div>Khách: ${c ? esc(c.name) + (c.phone ? ' – ' + esc(c.phone) : '') : 'Khách lẻ'}</div>${inv.staff ? `<div>Thu ngân: ${esc(inv.staff)}</div>` : ''}
+    <div class="c"><h3>${esc(s.name)}</h3>${[s.address, s.phone ? 'ĐT: ' + s.phone : ''].filter(Boolean).map(esc).join(' · ')}</div>
+    <hr><div class="c"><b>HÓA ĐƠN ${inv.code}</b> · ${dtStr(inv.date)}</div>
+    ${c ? `<div>Khách: ${esc(c.name)}${c.phone ? ' – ' + esc(c.phone) : ''}</div>` : ''}
     ${inv.status === 'cancel' ? '<div class="c"><b>*** ĐÃ HỦY ***</b></div>' : ''}<hr>
-    <table>${inv.items.map(l => `<tr><td colspan="3"><b>${esc(l.name)}</b></td></tr>
-      <tr><td>${qty(l.qty)} ${esc(l.unit)}</td><td class="r">× ${money(l.price)}</td><td class="r">${money(l.qty * l.price)}</td></tr>`).join('')}</table><hr>
-    <table><tr><td>Tổng tiền hàng</td><td class="r">${money(inv.sub)}</td></tr>
-      ${inv.disc - (inv.round || 0) ? `<tr><td>Giảm giá</td><td class="r">-${money(inv.disc - (inv.round || 0))}</td></tr>` : ''}
-      <tr><td><b>KHÁCH CẦN TRẢ</b></td><td class="r"><b style="font-size:14px">${money(inv.total)}</b></td></tr>
-      <tr><td>Khách đưa (${METHODS[inv.method]})</td><td class="r">${money(inv.given)}</td></tr>
-      ${inv.given > inv.total ? `<tr><td>Tiền thừa</td><td class="r">${money(inv.given - inv.total)}</td></tr>` : ''}
+    <table>${inv.items.map(l => `<tr><td><b>${esc(l.name)}</b><br>${qty(l.qty)} ${esc(l.unit)} × ${money(l.price)}</td><td class="r" style="vertical-align:bottom">${money(l.qty * l.price)}</td></tr>`).join('')}</table><hr>
+    <table>${dsc ? `<tr><td>Tiền hàng</td><td class="r">${money(inv.sub)}</td></tr><tr><td>Giảm giá</td><td class="r">-${money(inv.disc)}</td></tr>` : ''}
+      <tr><td><b>TỔNG</b></td><td class="r"><b style="font-size:14px">${money(inv.total)}</b></td></tr>
+      ${inv.given > inv.total ? `<tr><td>Khách đưa</td><td class="r">${money(inv.given)}</td></tr><tr><td>Tiền thừa</td><td class="r">${money(inv.given - inv.total)}</td></tr>` : ''}
       ${inv.debt ? `<tr><td>Còn nợ</td><td class="r">${money(inv.debt)}</td></tr>` : ''}
       ${c && c.debt ? `<tr><td>Tổng nợ hiện tại</td><td class="r">${money(c.debt)}</td></tr>` : ''}</table>
-    ${inv.note ? `<hr><div>Ghi chú: ${esc(inv.note)}</div>` : ''}
-    ${inv.ei && inv.ei.st === 'ok' ? `<hr><div class="c"><b>HÓA ĐƠN ĐIỆN TỬ</b><br>(khởi tạo từ máy tính tiền)</div>
-      <div>Ký hiệu: ${esc(inv.ei.series || '')}${inv.ei.no ? ' · Số: ' + esc(inv.ei.no) : ''}</div>${inv.ei.code ? `<div>Mã CQT: ${esc(inv.ei.code)}</div>` : ''}
-      ${inv.buyer && inv.buyer.taxcode ? `<div>Người mua: ${esc(inv.buyer.legalName || '')} – MST ${esc(inv.buyer.taxcode)}</div>` : ''}
-      <div>Tra cứu: ${EI_LOOKUP.replace('https://', '')}</div><div>Mã tra cứu: <b>${esc(inv.ei.tx || '')}</b></div>` : inv.ei && inv.status === 'done' ? '<hr><div class="c small">Hóa đơn điện tử đang được gửi, tra cứu sau</div>' : ''}
+    ${inv.note ? `<div>Ghi chú: ${esc(inv.note)}</div>` : ''}
+    ${inv.ei && inv.ei.st === 'ok' ? `<hr><div>HĐĐT: ${esc(inv.ei.series || '')}${inv.ei.no ? ' · Số ' + esc(inv.ei.no) : ''}${inv.ei.code ? ' · Mã CQT ' + esc(inv.ei.code) : ''}</div>
+      ${inv.buyer && inv.buyer.taxcode ? `<div>${esc(inv.buyer.legalName || '')} – MST ${esc(inv.buyer.taxcode)}</div>` : ''}
+      <div>Tra cứu: ${EI_LOOKUP.replace('https://', '')} · Mã: <b>${esc(inv.ei.tx || '')}</b></div>` : inv.ei && inv.status === 'done' ? '<hr><div class="c small">Hóa đơn điện tử đang được gửi, tra cứu sau</div>' : ''}
     ${qa ? `<hr><div class="c"><b>QUÉT MÃ ĐỂ CHUYỂN KHOẢN</b><br><img id="rc-qr" src="${qrUrl(qa, inv.code, 'qr_only')}" style="width:42mm;max-width:90%;margin:4px auto;display:block" alt="">
       <div>Số tiền: <b>${money(qa)} đ</b></div><div>${esc(s.bankName || '')}</div><div>STK: ${esc(s.bankAcc)} – ${esc(s.bankBin)}</div><div>Nội dung: ${inv.code}</div></div>` : ''}
-    <hr><div class="c">${esc(s.footer)}</div></div>`;
+    ${s.footer ? `<hr><div class="c">${esc(s.footer)}</div>` : ''}</div>`;
   // Chờ ảnh QR tải xong (tối đa 5 giây) rồi mới in; mất mạng thì in không có mã.
   const img = $('#rc-qr');
   if (!img || img.complete) return setTimeout(() => window.print(), 100);
