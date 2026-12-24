@@ -103,7 +103,9 @@ const fromStatus = (s: any) => ({ ok: true, tx: pick(s, 'TransactionID'), series
 async function certCount(row: Row): Promise<number> {
   const { status, j } = await call(row, '/invoice/get-certificates', { method: 'GET' });
   if (!pick(j, 'Success')) throw new Error('Không hỏi được MISA về chữ ký số: ' + errText(j, status));
-  return parseList(pick(j, 'Data')).length;
+  // Tài liệu MISA không ghi rõ dạng trả về: nếu Data là một đối tượng bọc danh sách thì đếm danh sách bên trong.
+  const l = parseList(pick(j, 'Data')), inner = l.length === 1 && l[0] && typeof l[0] === 'object' ? Object.values(l[0]).find(Array.isArray) as any[] | undefined : undefined;
+  return inner && Object.keys(l[0]).length <= 3 ? inner.length : l.filter(x => x && typeof x === 'object' && Object.keys(x).length).length;
 }
 // MISA từ chối vì chữ ký, tờ khai hoặc mẫu: chắc chắn chưa phát hành, nên được phép xuất lại bằng ký hiệu khác.
 const NOT_ISSUED = /^(CallSignServiceFail|SignEsignHSMError|SignSoftDream78Exception|SignatureEmpty|InvalidSignature|CertRevocation|InvalidCertByRegistration|HasRegistrationStopUseCert|SigningTimeNotInRegistration|DeclarationNotExist|InvalidDeclaration|ExistDeclarationNotReceive|InvoiceTemplateNotValidInDeclaration|InvoiceTemplateNotExist|TemplateNotExist|X509\w+)$/;

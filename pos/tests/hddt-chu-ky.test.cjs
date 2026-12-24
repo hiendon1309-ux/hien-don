@@ -83,6 +83,7 @@ const FX = { v: 1, ledger: 1, catalogVer: 99, firstRun: true, settings: { name: 
   console.log('2. Kiểm tra chữ ký và bật');
   await settings(); eq($('#ei-signed').value, '', 'Mặc định: không hiện chữ ký số'); eq([...$('#ei-signed').options].map(o => o.value), ['', '2C26MYY', '2C26TYY'], 'Có cả hai ký hiệu của tài khoản để chọn');
   const n0 = M.pubs.length; await ev('EI.certs()'); ok($('#ei-certs').textContent.startsWith('Chưa có chữ ký số'), 'MISA chưa có chữ ký: báo rõ'); eq(M.pubs.length, n0, 'Bấm kiểm tra không xuất hóa đơn nào');
+  for (const [v, n] of [[null, 0], ['[]', 0], [{}, 0], [{ Certificates: [] }, 0], [{ Certificates: [{ a: 1 }] }, 1], ['[{"a":1},{"a":2}]', 2]]) { M.certs = v; eq((await server('', { action: 'certs' })).count, n, 'Đếm chữ ký với dữ liệu ' + JSON.stringify(v)); } M.certs = [];
   await save('2C26TYY'); ok(/chưa nối chữ ký số/.test(w._al), 'Chưa có chữ ký thì không cho bật'); eq([J('DB.settings.ei.signed') || '', row.cfg.signedSeries || '', row.cfg.series], ['', '', '2C26MYY'], 'Không lưu gì khi bị từ chối');
   M.mode = 'certdown'; await save('2C26TYY'); ok(/Không hỏi được MISA/.test(w._al) && !J('DB.settings.ei.signed'), 'MISA lỗi lúc kiểm tra: không bật'); M.mode = '';
   M.certs = [{ a: 1 }]; await settings(); await ev('EI.certs()'); ok($('#ei-certs').textContent.startsWith('MISA đã có chữ ký'), 'Có chữ ký: báo dùng được');
