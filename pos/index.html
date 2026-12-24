@@ -1203,10 +1203,11 @@ function printInvoice(id) {
   const s = DB.settings; const c = partner(inv.cust);
   const w = s.paper == 58 ? '54mm' : s.paper == 'A5' ? '140mm' : '76mm';
   const qa = invQRAmount(inv);
-  // Phiếu in gọn: chỉ giữ thông tin cửa hàng, món, số tiền, nợ, hóa đơn điện tử (để khách tra cứu) và mã QR.
+  // Phiếu in gọn: chỉ giữ thông tin cửa hàng, món, số tiền, nợ, hóa đơn điện tử (để khách tra cứu) và mã QR (số tiền, tài khoản, nội dung đã nằm trong mã).
+  // Có logo thì tên cửa hàng in ở cuối phiếu, trên câu cảm ơn; chưa có logo thì tên vẫn ở đầu phiếu.
   const dsc = inv.disc - (inv.round || 0) > 0; // có giảm giá tay thì ghi cả phần làm tròn vào giảm giá cho khớp số
   $('#print').innerHTML = `<div class="rc" style="width:${w}">
-    <div class="c">${s.logo ? `<img class="logo" src="${esc(s.logo)}" alt="">` : ''}<h3>${esc(s.name)}</h3>${s.address ? `<div class="sm">${esc(s.address)}</div>` : ''}${s.phone ? `<div class="sm">ĐT: ${esc(s.phone)}</div>` : ''}</div>
+    <div class="c">${s.logo ? `<img class="logo" src="${esc(s.logo)}" alt="">` : `<h3>${esc(s.name)}</h3>`}${s.address ? `<div class="sm">${esc(s.address)}</div>` : ''}${s.phone ? `<div class="sm">ĐT: ${esc(s.phone)}</div>` : ''}</div>
     <hr><table><tr><td><b>Số ${inv.code}</b></td><td class="r">${dtStr(inv.date)}</td></tr></table>
     ${c ? `<div>Khách: ${esc(c.name)}${c.phone ? ' – ' + esc(c.phone) : ''}</div>` : ''}
     ${inv.status === 'cancel' ? '<div class="c"><b>*** ĐÃ HỦY ***</b></div>' : ''}<hr>
@@ -1220,13 +1221,12 @@ function printInvoice(id) {
     ${inv.ei && inv.ei.st === 'ok' ? `<hr><div class="sm">HĐĐT: ${esc(inv.ei.series || '')}${inv.ei.no ? ' · Số ' + esc(inv.ei.no) : ''}${inv.ei.code ? ' · Mã CQT ' + esc(inv.ei.code) : ''}</div>
       ${inv.buyer && inv.buyer.taxcode ? `<div class="sm">${esc(inv.buyer.legalName || '')} – MST ${esc(inv.buyer.taxcode)}</div>` : ''}
       <div class="sm">Tra cứu: ${EI_LOOKUP.replace('https://', '')} · Mã: <b>${esc(inv.ei.tx || '')}</b></div>` : inv.ei && inv.status === 'done' ? '<hr><div class="c small">Hóa đơn điện tử đang được gửi, tra cứu sau</div>' : ''}
-    ${qa ? `<hr><div class="c"><b>QUÉT MÃ ĐỂ CHUYỂN KHOẢN</b><br><img id="rc-qr" src="${qrUrl(qa, inv.code, 'qr_only')}" style="width:42mm;max-width:90%;margin:4px auto;display:block" alt="">
-      <div>Số tiền: <b>${money(qa)} đ</b></div><div>${esc(s.bankName || '')}</div><div>STK: ${esc(s.bankAcc)} – ${esc(s.bankBin)}</div><div>Nội dung: ${inv.code}</div></div>` : ''}
-    ${s.footer ? `<hr><div class="c"><i>${esc(s.footer)}</i></div>` : ''}</div>`;
-  // Chờ ảnh QR tải xong (tối đa 5 giây) rồi mới in; mất mạng thì in không có mã.
+    ${qa ? `<div class="c"><hr><b>QUÉT MÃ ĐỂ CHUYỂN KHOẢN</b><br><img id="rc-qr" src="${qrUrl(qa, inv.code, 'qr_only')}" style="width:42mm;max-width:90%;margin:4px auto;display:block" alt=""></div>` : ''}
+    ${s.logo || s.footer ? `<hr><div class="c">${s.logo ? `<h3>${esc(s.name)}</h3>` : ''}${s.footer ? `<i>${esc(s.footer)}</i>` : ''}</div>` : ''}</div>`;
+  // Chờ ảnh QR tải xong (tối đa 5 giây) rồi mới in; mất mạng thì in không có phần quét mã.
   const img = $('#rc-qr');
   if (!img || img.complete) return setTimeout(() => window.print(), 100);
-  let done = false; const go = () => { if (done) return; done = true; if (!img.naturalWidth) img.remove(); setTimeout(() => window.print(), 100); };
+  let done = false; const go = () => { if (done) return; done = true; if (!img.naturalWidth) img.parentNode.remove(); setTimeout(() => window.print(), 100); };
   img.onload = go; img.onerror = go; setTimeout(go, 5000);
 }
 
