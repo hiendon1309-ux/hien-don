@@ -616,7 +616,7 @@ const priceFor = (p, cid) => isWholesale(cid) && p.price2 > 0 ? p.price2 : p.pri
 function setCust(cid) {
   const was = POS.cust; POS.cust = cid;
   if (isWholesale(was) !== isWholesale(cid)) {
-    POS.cart.forEach(l => { const p = prod(l.pid); if (p) l.price = priceFor(p, cid); });
+    POS.cart.forEach(l => { const p = prod(l.pid); if (p) l.price = priceFor(p, cid); delete l.amt; });
     if (POS.cart.length) toast(isWholesale(cid) ? 'Đã áp dụng giá sỉ' : 'Đã áp dụng giá lẻ');
   }
   POS.paid = null; drawCart();
@@ -999,42 +999,74 @@ function posSearchKey(e) {
   const list = exact ? [exact] : posList();
   if (list.length === 1) { addToCart(list[0].id); POS.q = ''; e.target.value = ''; drawGrid(); }
 }
-function addToCart(id, q) {
+// Bán theo số tiền: khách mua 100.000 đ thì ghi 100.000, phần mềm tự tính số cân.
+// Số cân làm tròn LÊN 3 số lẻ để số cân × giá không nhỏ hơn số tiền đã ghi; phần dư vài đồng tính vào làm tròn (cartTotals).
+const AMT_MIN = 1000;
+const qtyOf = (amt, price) => Math.ceil(+(amt / price * 1000).toFixed(6)) / 1000;
+const lineAmt = l => l.amt > 0 ? l.amt : l.qty * l.price;
+function addToCart(id, q, amt) {
   const p = prod(id); if (!p) return;
   if (q == null && UNITS_WEIGHT.includes(p.unit)) return weighModal(id);
   q = q == null ? 1 : q;
   const price = priceFor(p, POS.cust);
   const line = POS.cart.find(l => l.pid === id && l.price === price);
   if (line && !UNITS_WEIGHT.includes(p.unit)) line.qty += q;
-  else POS.cart.push({ pid: id, name: p.name, unit: p.unit, qty: q, price, cost: p.cost });
+  else POS.cart.push({ pid: id, name: p.name, unit: p.unit, qty: q, price, cost: p.cost, ...(amt > 0 ? { amt } : {}) });
   POS.paid = null; drawCart();
 }
+// Ghi khối lượng thì ra thành tiền, ghi thành tiền thì ra khối lượng. WGH.amt có giá trị khi ô ghi sau cùng là thành tiền.
+const WGH = { price: 0, amt: null, f: 'w-q', fresh: true, sel: false };
 function weighModal(id) {
-  const p = prod(id);
-  modal(esc(p.name), `<div class="mut">Giá: <b>${money(p.price)}</b> / ${esc(p.unit)}</div>
-    <label class="f" style="margin-top:10px"><span>Khối lượng (${esc(p.unit)})</span>
-    <input id="w-q" class="in" inputmode="decimal" autofocus value="1" style="font-size:24px;text-align:right" oninput="$('#w-t').textContent=money(numQ(this.value)*${p.price})" onkeydown="if(event.key==='Enter')weighOk('${id}')"></label>
-    <div class="row"><span class="mut">Thành tiền</span><span class="sp"></span><b id="w-t" style="font-size:22px;color:var(--pri)">${money(p.price)}</b></div>
-    <div class="keypad">${['7', '8', '9', '4', '5', '6', '1', '2', '3', ',', '0', '⌫'].map(k => `<button onclick="kp('${k}')">${k}</button>`).join('')}</div>`,
+  const p = prod(id), price = priceFor(p, POS.cust);
+  Object.assign(WGH, { price, amt: null, f: 'w-q', fresh: true, sel: false });
+  const ev = `onfocus="weighFocus(this)" onmouseup="if(WGH.sel){WGH.sel=false;event.preventDefault()}" onkeydown="if(event.key==='Enter')weighOk('${id}')"`;
+  modal(esc(p.name), `<div class="mut">Giá: <b>${money(price)}</b> / ${esc(p.unit)}</div>
+    <div class="grid2" style="margin-top:10px">
+    <label class="f"><span>Khối lượng (${esc(p.unit)})</span>
+    <input id="w-q" class="in" inputmode="decimal" autocomplete="off" autofocus value="1" style="font-size:24px;text-align:right" oninput="weighIn(this)" ${ev}></label>
+    <label class="f"><span>Thành tiền (đ)</span>
+    <input id="w-t" class="in" inputmode="numeric" autocomplete="off" value="${money(price)}" style="font-size:24px;text-align:right;font-weight:700;color:var(--pri)" oninput="weighIn(this)" ${ev}></label></div>
+    <div class="small mut" style="margin:-2px 0 10px">Ghi một ô, ô kia tự tính.</div>
+    <div class="keypad">${['7', '8', '9', '4', '5', '6', '1', '2', '3', ',', '0', '⌫'].map(k => `<button ${k === ',' ? 'id="kp-c" ' : ''}onclick="kp('${k}')">${k}</button>`).join('')}</div>`,
     `<button class="btn" onclick="closeModal()">Hủy</button><button class="btn pri big" onclick="weighOk('${id}')">Thêm vào đơn</button>`);
-  window._kpFresh = true;
+}
+function weighFocus(i) {
+  if (WGH.f !== i.id) { WGH.f = i.id; WGH.fresh = true; }
+  $('#kp-c').textContent = i.id === 'w-t' ? '000' : ',';
+  WGH.sel = true; i.select();
+}
+function weighIn(i) {
+  if (i.id === 'w-q') { WGH.amt = null; $('#w-t').value = money(numQ(i.value) * WGH.price); return; }
+  const v = Math.max(0, Math.round(num(i.value))), end = i.value.length - i.selectionStart;
+  i.value = v ? money(v) : ''; const c = Math.max(0, i.value.length - end); i.setSelectionRange(c, c);
+  WGH.amt = v; $('#w-q').value = v && WGH.price > 0 ? qIn(qtyOf(v, WGH.price)) : '';
 }
 function kp(k) {
-  const i = $('#w-q'); let v = window._kpFresh ? '' : i.value; window._kpFresh = false;
-  if (k === '⌫') v = v.slice(0, -1); else if (k === ',') { if (!v.includes(',') && !v.includes('.')) v = (v || '0') + ','; } else v += k;
+  const i = $('#' + WGH.f), tien = WGH.f === 'w-t'; let v = WGH.fresh ? '' : i.value; WGH.fresh = false;
+  if (k === '⌫') v = v.slice(0, -1); else if (k === ',' && tien) v += '000'; else if (k === ',') { if (!v.includes(',') && !v.includes('.')) v = (v || '0') + ','; } else v += k;
   i.value = v; i.dispatchEvent(new Event('input'));
 }
-function weighOk(id) { const q = numQ($('#w-q').value); if (q <= 0) return toast('Nhập khối lượng'); closeModal(); addToCart(id, q); }
+function weighOk(id) {
+  if (WGH.amt != null) {
+    const amt = WGH.amt;
+    if (!(WGH.price > 0)) return toast('Món này chưa có giá');
+    if (amt < AMT_MIN) return toast('Nhập thành tiền từ ' + money(AMT_MIN) + ' đ');
+    closeModal(); return addToCart(id, qtyOf(amt, WGH.price), amt);
+  }
+  const q = numQ($('#w-q').value); if (q <= 0) return toast('Nhập khối lượng'); closeModal(); addToCart(id, q);
+}
 
 function cartTotals() {
-  const sub = POS.cart.reduce((s, l) => s + l.qty * l.price, 0);
-  const disc0 = Math.min(sub, POS.discPct ? Math.round(sub * POS.discount / 100) : POS.discount);
+  const net = POS.cart.reduce((s, l) => s + lineAmt(l), 0); // tiền hàng khách mua (hiện trên màn hình)
+  // Dòng ghi theo số tiền: số cân × giá dư ra vài đồng so với số đã ghi, phần dư này cộng vào làm tròn.
+  const over = POS.cart.reduce((s, l) => s + (l.amt > 0 ? Math.round(l.qty * l.price) - l.amt : 0), 0);
+  const disc0 = Math.min(net, POS.discPct ? Math.round(net * POS.discount / 100) : POS.discount);
   // Làm tròn xuống hàng nghìn: bỏ số lẻ hàng trăm (vd. 125.700 -> 125.000). Phần bỏ đi tính vào giảm giá
   // để doanh thu, sổ quỹ và hóa đơn điện tử khớp đúng số khách trả.
-  const raw = Math.round(sub - disc0), round = raw >= 1000 ? raw % 1000 : 0;
-  const total = raw - round, disc = disc0 + round;
+  const raw = Math.round(net - disc0), cut = raw >= 1000 ? raw % 1000 : 0;
+  const total = raw - cut, round = cut + over, disc = disc0 + round, sub = net + over;
   const paid = POS.paid == null ? total : POS.paid;
-  return { sub, disc, total, paid, round };
+  return { sub, disc, total, paid, round, net, cut };
 }
 function drawCartToggle() {
   const t = cartTotals(); const b = $('#cart-toggle'); if (!b) return;
@@ -1061,15 +1093,16 @@ function drawCart() {
       <input class="in" inputmode="decimal" value="${qIn(l.qty)}" onchange="setQty(${i},this.value)">
       <button class="qbtn" onclick="chgQty(${i},1)">+</button><span class="small mut">${esc(l.unit)}</span>
       <span class="sp"></span><span class="small mut">×</span>
-      <input class="in pin" inputmode="numeric" value="${money(l.price)}" ${isOwner() ? '' : 'readonly'} onchange="POS.cart[${i}].price=num(this.value);POS.paid=null;drawCart()">
+      <input class="in pin" inputmode="numeric" value="${money(l.price)}" ${isOwner() ? '' : 'readonly'} onchange="setPrice(${i},this.value)">
     </div>
-    <div class="right" style="font-weight:600;margin-top:4px">${money(l.qty * l.price)}</div></div>`).join('')
+    ${UNITS_WEIGHT.includes(l.unit) && l.price > 0 ? `<div class="ctl"><span class="sp"></span><span class="small mut">Thành tiền</span><input class="in" style="width:120px;font-weight:600" inputmode="numeric" value="${money(lineAmt(l))}" onfocus="this.select()" onchange="setAmt(${i},this.value)"></div>`
+      : `<div class="right" style="font-weight:600;margin-top:4px">${money(lineAmt(l))}</div>`}</div>`).join('')
       : '<div class="empty">Chưa có hàng trong đơn.<br>Bấm vào sản phẩm để thêm.</div>'}</div>
   <div class="sum">
-    <div class="l"><span>Tổng tiền hàng</span><b>${money(t.sub)}</b></div>
+    <div class="l"><span>Tổng tiền hàng</span><b>${money(t.net)}</b></div>
     <div class="l"><span>Giảm giá <button class="btn sm" onclick="POS.discPct=!POS.discPct;POS.discount=0;POS.paid=null;drawCart()">${POS.discPct ? '%' : 'đ'}</button></span>
       <input class="in" inputmode="numeric" value="${POS.discPct ? POS.discount : money(POS.discount)}" onchange="POS.discount=POS.discPct?Math.min(100,numQ(this.value)):num(this.value);POS.paid=null;drawCart()"></div>
-    ${t.round ? `<div class="l"><span>Làm tròn (bỏ số lẻ)</span><b>-${money(t.round)}</b></div>` : ''}
+    ${t.cut ? `<div class="l"><span>Làm tròn (bỏ số lẻ)</span><b>-${money(t.cut)}</b></div>` : ''}
     <div class="l"><span>Khách cần trả</span><span class="tot">${money(t.total)}</span></div>
     <div class="l"><span>Thanh toán</span><select class="in" onchange="POS.method=this.value;drawCart()">${Object.entries(METHODS).map(([k, v]) => `<option value="${k}" ${POS.method === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
     <div class="l"><span>Khách đưa</span><input class="in" inputmode="numeric" value="${money(t.paid)}" onfocus="this.select()" oninput="chgLive(this.value,${t.total})" onchange="POS.paid=num(this.value);drawCart()"></div>
@@ -1087,8 +1120,14 @@ function drawCart() {
   drawCartToggle();
   persistDrafts();
 }
-function chgQty(i, d) { const l = POS.cart[i]; l.qty = Math.max(0, +(l.qty + d).toFixed(3)); if (!l.qty) POS.cart.splice(i, 1); POS.paid = null; drawCart(); }
-function setQty(i, v) { const q = numQ(v); if (q <= 0) POS.cart.splice(i, 1); else POS.cart[i].qty = q; POS.paid = null; drawCart(); }
+function chgQty(i, d) { const l = POS.cart[i]; l.qty = Math.max(0, +(l.qty + d).toFixed(3)); delete l.amt; if (!l.qty) POS.cart.splice(i, 1); POS.paid = null; drawCart(); }
+function setQty(i, v) { const q = numQ(v); if (q <= 0) POS.cart.splice(i, 1); else { POS.cart[i].qty = q; delete POS.cart[i].amt; } POS.paid = null; drawCart(); }
+function setPrice(i, v) { const l = POS.cart[i]; l.price = num(v); delete l.amt; POS.paid = null; drawCart(); }
+function setAmt(i, v) {
+  const l = POS.cart[i], a = Math.round(num(v));
+  if (a < AMT_MIN) toast('Nhập thành tiền từ ' + money(AMT_MIN) + ' đ'); else { l.amt = a; l.qty = qtyOf(a, l.price); POS.paid = null; }
+  drawCart();
+}
 function resetPOS() { Object.assign(POS, { cart: [], cust: '', discount: 0, discPct: false, paid: null, method: PAY_DEFAULT, note: '', buyer: null }); }
 // Người mua cần hóa đơn điện tử ghi tên công ty / mã số thuế.
 function buyerForm() {
