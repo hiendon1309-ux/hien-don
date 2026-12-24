@@ -71,6 +71,21 @@ const FX = { v: 1, ledger: 1, catalogVer: 99, firstRun: false, settings: { name:
   await money(); tap(['1', '5', '0', '0', '0', '000']); eq(seen()[1], '15.000.000 đ', '15 triệu');
   await open(); tap('1'); keys(',2'); eq([$('#w-q').value, $('#w-t').value], ['1,2', '360.000'], 'ô cân: màn hình rồi bàn phím'); click($('#w-q')); keys('0,5'); tap('5'); eq($('#w-q').value, '0,55', 'ô cân: bàn phím rồi màn hình'); key('Enter'); eq(J('POS.cart[0].qty'), .55, 'ô cân: Enter');
 
+  console.log('Bôi đen rồi bấm số mới');
+  // Bôi đen mà ô không mất con trỏ (bấm đúp, kéo chuột, màn hình cảm ứng): không có sự kiện focus nào.
+  const mark = (el, a, b) => el.setSelectionRange(a, b), T = () => $('#w-t'), Q = () => $('#w-q'), N = el => desc.get.call(el).length;
+  await money(); keys('357'); mark(T(), 0, 3); tap('300'); eq(seen(), ['300.000', '300.000 đ', '1'], 'gõ 357, bôi đen, bấm màn hình 300');
+  await money(); tap('357'); mark(T(), 0, 3); tap('300'); eq(seen()[1], '300.000 đ', 'bấm 357, bôi đen, bấm màn hình 300'); mark(T(), 0, 3); keys('300'); eq(seen()[1], '300.000 đ', 'bôi đen rồi gõ bàn phím sau khi bấm màn hình');
+  await money(); keys('357'); mark(T(), 0, 3); keys('300'); eq(seen()[1], '300.000 đ', 'bôi đen, gõ bàn phím'); mark(T(), 0, 3); rewrites = 0; imeKeys('450'); eq([seen()[1], rewrites], ['450.000 đ', 0], 'bôi đen, gõ qua bộ gõ');
+  await money(); keys('357'); mark(T(), 1, 2); tap('2'); eq(seen()[1], '327.000 đ', 'bôi đen một số ở giữa'); tap('4'); eq(seen()[1], '3.247.000 đ', 'số sau vào ngay sau đó'); mark(T(), 0, 2); tap('⌫'); eq(seen()[1], '47.000 đ', 'bôi đen rồi xóa');
+  await money(); keys('357'); mark(T(), 1, 3); tap('9'); eq(seen()[1], '39.000 đ', 'bôi đen phần cuối'); mark(T(), 0, 2); tap('⌫'); eq(seen()[1], '0 đ', 'bôi đen hết rồi xóa'); tap('300'); eq(seen()[1], '300.000 đ', 'bấm lại');
+  await money(); tap(['1', '2', '5', '0', '000']); mark(T(), 0, N(T())); tap(['3', '0', '0', '000']); eq(seen()[1], '300.000 đ', 'bôi đen 1.250.000, bấm 300 000');
+  await open(); tap('1,25'); mark(Q(), 0, N(Q())); tap('2,5'); eq([Q().value, T().value], ['2,5', '750.000'], 'ô cân: bôi đen hết'); mark(Q(), 0, 1); tap('3'); eq(Q().value, '3,5', 'ô cân: bôi đen một phần'); mark(Q(), 0, 3); keys('0,4'); eq(Q().value, '0,4', 'ô cân: bôi đen, gõ bàn phím');
+  // Trình duyệt đặt con trỏ xuống ngay khi nhấn chuột, nhả chuột thì vẫn phải còn bôi đen.
+  const press = el => { el.focus(); mark(el, N(el), N(el)); const e = new w.MouseEvent('mouseup', { bubbles: true, cancelable: true }); el.dispatchEvent(e); return [e.defaultPrevented, el.selectionStart, el.selectionEnd]; };
+  await open(); eq(press(T()), [true, 0, 3], 'nhả chuột vẫn còn bôi đen'); tap('300'); eq(seen()[1], '300.000 đ', 'bấm vào ô rồi bấm 300'); await money(); keys('3005'); eq(press(T()), [false, 4, 4], 'đang gõ dở mà bấm vào ô thì không bôi đen lại');
+  await open(); press(T()); mark(T(), 3, 3); T().dispatchEvent(new w.MouseEvent('mouseup', { bubbles: true })); tap('5'); eq(seen()[1], '3.005.000 đ', 'bấm lần hai bỏ bôi đen thì mới nối thêm');
+
   console.log('App mở ở hai cửa sổ: bên kia lưu dữ liệu lúc đang gõ');
   await money(); keys('35'); ev('persistDrafts()'); w.dispatchEvent(new w.StorageEvent('storage', { key: 'akpos_v1' })); await wait(20); keys('7'); eq([d.activeElement.id, seen()[1]], ['w-t', '357.000 đ'], 'con trỏ không nhảy sang ô tìm hàng');
 
@@ -80,6 +95,8 @@ const FX = { v: 1, ledger: 1, catalogVer: 99, firstRun: false, settings: { name:
   imeKeys('1250'); eq([lab(), rewrites], ['Thành tiền = 1.250.000', 0], 'đang gõ thấy đủ số tiền'); key('Enter'); eq([box().value, ...pay()], ['1.250.000', 1250000, [1250000]], 'gõ 1250');
   click(box()); keys('357'); key('Enter'); eq([box().value, J('POS.cart[0].qty'), ...pay()], ['357.000', 1.19, 357000, [357000]], 'gõ 357');
   click(box()); keys('357000'); key('Enter'); eq(pay()[0], 357000, 'gõ 357000'); click(box()); back(1); keys('220'); key('Enter'); eq(pay()[0], 220000, 'xóa rồi gõ lại');
+  eq(press(box()), [true, 0, 3], 'dòng trong đơn: nhả chuột vẫn còn bôi đen'); keys('357'); mark(box(), 0, 3); keys('300'); key('Enter'); eq([box().value, pay()[0]], ['300.000', 300000], 'dòng trong đơn: bôi đen rồi gõ 300');
+  click(box()); keys('357'); mark(box(), 0, 3); imeKeys('220'); key('Enter'); eq(pay()[0], 220000, 'dòng trong đơn: bôi đen, gõ qua bộ gõ'); d.querySelector('.ci .amtk i').click(); eq(d.activeElement === box(), true, 'dòng trong đơn: bấm vào phần bên cạnh cũng vào ô'); box().blur();
   click(box()); box().blur(); eq([box().value, lab(), box().nextElementSibling.hidden, pay()[0]], ['220.000', 'Thành tiền', true, 220000], 'bấm vào rồi đi ra, không đổi gì');
   click(box()); back(1); key('Enter'); eq([box().value, pay()[0]], ['220.000', 220000], 'để trống thì giữ số cũ');
   ev('setQty(0,"0,333")'); eq(box().value, '99.900', 'số lẻ'); click(box()); box().blur(); eq([box().value, 'amt' in J('POS.cart[0]')], ['99.900', false], 'số lẻ không bị đổi');
