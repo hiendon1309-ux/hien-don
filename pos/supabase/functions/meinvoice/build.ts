@@ -7,6 +7,7 @@ export type Sale = {
   lines: SaleLine[];
   buyer?: { name?: string; legalName?: string; taxcode?: string; address?: string; email?: string; phone?: string };
   shopName?: string;
+  sign?: boolean; // hóa đơn cho công ty: xuất theo ký hiệu có hiển thị chữ ký số
 };
 export type Cfg = { series: string; templateNo?: string; vat?: string };
 
@@ -21,9 +22,10 @@ export function vatRate(name?: string): number {
 }
 // Hóa đơn bán hàng (ký hiệu bắt đầu bằng 2) không có thuế suất GTGT.
 export const isSalesInvoice = (series: string) => String(series).startsWith('2');
-// Ký tự thứ 5 = M: hóa đơn khởi tạo từ máy tính tiền -> SignType 5 (không cần chữ ký số).
+// SignType của MISA (developer.misa.vn → Lưu ý khi bắt đầu): 5 = hóa đơn máy tính tiền, không hiển thị chữ ký số;
+// 2 = ký bằng HSM / MISA eSign nâng cao, có hiển thị chữ ký số. Ký tự thứ 5 = M: hóa đơn khởi tạo từ máy tính tiền.
 export const isMTT = (series: string) => String(series).charAt(4).toUpperCase() === 'M';
-export const signType = (series: string) => (isMTT(series) ? 5 : 2);
+export const signType = (series: string, sign = false) => (isMTT(series) && !sign ? 5 : 2);
 
 // Ngày theo giờ Việt Nam, định dạng yyyy-MM-dd
 export const vnDate = (ms: number) => new Date(ms + 7 * 3600e3).toISOString().slice(0, 10);

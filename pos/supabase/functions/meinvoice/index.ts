@@ -10,7 +10,7 @@ const out = (o: unknown, status = 200) => new Response(JSON.stringify(o), { stat
 const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
-type Cfg = { base?: string; clientId?: string; clientSecret?: string; taxcode?: string; username?: string; password?: string; deviceId?: string; userId?: string; hasAuth?: boolean; series?: string; templateNo?: string; vat?: string };
+type Cfg = { base?: string; clientId?: string; clientSecret?: string; taxcode?: string; username?: string; password?: string; deviceId?: string; userId?: string; hasAuth?: boolean; series?: string; templateNo?: string; vat?: string; signedSeries?: string; signedTemplateNo?: string };
 type Row = { store: string; cfg: Cfg; token: string | null; token_at: string | null };
 
 async function loadRow(store: string): Promise<Row> {
@@ -90,28 +90,42 @@ async function templates(row: Row) {
   }
   return list.sort((a, b) => Number(b.mtt) - Number(a.mtt));
 }
-async function statusOf(row: Row, ids: string[], byRef: boolean) {
-  const q = `/invoice/status?inputType=${byRef ? 2 : 1}&invoiceWithCode=${String(row.cfg.series || '').charAt(1) !== 'K'}&invoiceCalcu=${isMTT(row.cfg.series || '')}`;
+// Mỗi loại ký hiệu (M / T, có mã / không mã) phải tra riêng, nên dùng ký hiệu của chính hóa đơn đó.
+async function statusOf(row: Row, ids: string[], byRef: boolean, series = row.cfg.series || '') {
+  const q = `/invoice/status?inputType=${byRef ? 2 : 1}&invoiceWithCode=${series.charAt(1) !== 'K'}&invoiceCalcu=${isMTT(series)}`;
   const { status, j } = await call(row, q, { body: ids });
-  if (!pick(j, 'Success')) throw new Error(errText(j, status));
+  if (!pick(j, 'Success')) throw Object.assign(new Error(errText(j, status)), { http: status });
   return parseList(pick(j, 'Data'));
 }
 const fromStatus = (s: any) => ({ ok: true, tx: pick(s, 'TransactionID'), series: pick(s, 'InvSeries'), no: pick(s, 'InvNo') || '', code: pick(s, 'InvoiceCode') || '', tax: pick(s, 'SendTaxStatus') });
 
+// Chứng thư số ký từ xa (HSM / MISA eSign nâng cao) đang nối với tài khoản meInvoice. Trống = chưa ký được hóa đơn gửi từ app.
+async function certCount(row: Row): Promise<number> {
+  const { status, j } = await call(row, '/invoice/get-certificates', { method: 'GET' });
+  if (!pick(j, 'Success')) throw new Error('Không hỏi được MISA về chữ ký số: ' + errText(j, status));
+  return parseList(pick(j, 'Data')).length;
+}
+// MISA từ chối vì chữ ký, tờ khai hoặc mẫu: chắc chắn chưa phát hành, nên được phép xuất lại bằng ký hiệu khác.
+const NOT_ISSUED = /^(CallSignServiceFail|SignEsignHSMError|SignSoftDream78Exception|SignatureEmpty|InvalidSignature|CertRevocation|InvalidCertByRegistration|HasRegistrationStopUseCert|SigningTimeNotInRegistration|DeclarationNotExist|InvalidDeclaration|ExistDeclarationNotReceive|InvoiceTemplateNotValidInDeclaration|InvoiceTemplateNotExist|TemplateNotExist|X509\w+)$/;
+
 async function publish(row: Row, sale: Sale) {
   const c = row.cfg; if (!c.series) throw new Error('Chưa chọn ký hiệu hóa đơn');
-  const inv = await buildInvoice(row.store, sale, { series: c.series, templateNo: c.templateNo, vat: c.vat });
+  const sign = !!sale.sign;
+  if (sign && !c.signedSeries) return { ok: false, error: 'Chưa chọn ký hiệu có chữ ký số cho khách công ty. Vào Cài đặt → Hóa đơn điện tử để chọn' };
+  const series = sign ? c.signedSeries! : c.series;
+  const inv = await buildInvoice(row.store, sale, { series, templateNo: sign ? c.signedTemplateNo : c.templateNo, vat: c.vat });
   for (let attempt = 0; attempt < 3; attempt++) {
-    const { status, j } = await call(row, '/invoice/publishing', { body: { SignType: signType(c.series), InvoiceData: [inv], PublishInvoiceData: null } });
+    const { status, j } = await call(row, '/invoice/publishing', { body: { SignType: signType(series, sign), InvoiceData: [inv], PublishInvoiceData: null } });
     const res = parseList(pick(j, 'PublishInvoiceResult'))[0];
     const code = (res && pick(res, 'ErrorCode')) || (!pick(j, 'Success') ? pick(j, 'ErrorCode') : null);
     if (pick(j, 'Success') && res && !pick(res, 'ErrorCode'))
-      return { ok: true, tx: pick(res, 'TransactionID'), series: pick(res, 'InvSeries') || c.series, no: pick(res, 'InvNo') || '', code: pick(res, 'InvCode') || '', ref: inv.RefID };
+      return { ok: true, tx: pick(res, 'TransactionID'), series: pick(res, 'InvSeries') || series, no: pick(res, 'InvNo') || '', code: pick(res, 'InvCode') || '', ref: inv.RefID };
     // Đã phát hành trước đó (gửi lại sau khi mất mạng) hoặc trùng số: tra theo RefID trước khi gửi lại.
-    const found = await statusOf(row, [inv.RefID as string], true).catch(() => []);
+    let asked = true; // MISA có trả lời câu tra cứu (không phải lỗi mạng hay quá tải)
+    const found = await statusOf(row, [inv.RefID as string], true, series).catch(e => { asked = !!e.http && e.http < 500 && e.http !== 429; return []; });
     if (found.length && pick(found[0], 'TransactionID')) return { ...fromStatus(found[0]), ref: inv.RefID };
     if (code === 'InvoiceDuplicated' || code === 'InvoiceNumberNotCotinuous' || status === 429) { await sleep(1500 * (attempt + 1)); continue; }
-    return { ok: false, error: res ? [pick(res, 'ErrorCode'), pick(res, 'DescriptionErrorCode')].filter(Boolean).join(' – ') : errText(j, status), retry: status >= 500 || status === 429 };
+    return { ok: false, error: res ? [pick(res, 'ErrorCode'), pick(res, 'DescriptionErrorCode')].filter(Boolean).join(' – ') : errText(j, status), retry: status >= 500 || status === 429, ...(sign && asked && NOT_ISSUED.test(String(code || '')) ? { rejected: true } : {}) };
   }
   return { ok: false, error: 'MISA báo trùng số hóa đơn nhiều lần, thử gửi lại sau', retry: true };
 }
@@ -147,12 +161,24 @@ Deno.serve(async req => {
       }
       case 'templates': return out({ ok: true, templates: await templates(row) });
       case 'series': {
-        const s = String(body.series || ''); if (!/^[1-6][CK]\d{2}[TM][A-Z0-9]{2}$/i.test(s)) return out({ ok: false, error: 'Ký hiệu hóa đơn không hợp lệ' });
+        const okSeries = (x: string) => /^[1-6][CK]\d{2}[TM][A-Z0-9]{2}$/i.test(x);
+        const s = String(body.series || ''); if (!okSeries(s)) return out({ ok: false, error: 'Ký hiệu hóa đơn không hợp lệ' });
+        // Ký hiệu có chữ ký số cho khách công ty. App tự tắt bằng cách không gửi ký hiệu; máy chủ vẫn nhớ ký hiệu cũ để gửi nốt hóa đơn đang chờ.
+        const g = String(body.signedSeries || '').toUpperCase();
+        if (g) {
+          if (!okSeries(g)) return out({ ok: false, error: 'Ký hiệu có chữ ký số không hợp lệ' });
+          // Chỉ bật khi ký hiệu có thật trong tài khoản và MISA báo đã có chữ ký ký được từ app.
+          const t = (await templates(row)).find(x => x.series === g);
+          if (!t) return out({ ok: false, error: `Ký hiệu ${g} không có trong tài khoản MISA. Chưa lưu thay đổi nào.` });
+          if (!(await certCount(row))) return out({ ok: false, error: 'MISA báo tài khoản này chưa nối chữ ký số dùng được cho hóa đơn gửi từ app (cần MISA eSign nâng cao hoặc HSM). Chưa lưu thay đổi nào.' });
+          row.cfg.signedSeries = g; row.cfg.signedTemplateNo = t.templateNo;
+        }
         Object.assign(row.cfg, { series: s.toUpperCase(), templateNo: String(body.templateNo || ''), vat: String(body.vat || '') }); await saveRow({ store, cfg: row.cfg });
-        return out({ ok: true });
+        return out({ ok: true, signedSeries: g });
       }
+      case 'certs': return out({ ok: true, count: await certCount(row) });
       case 'publish': return out(await withLock(store, () => publish(row, body.sale as Sale)));
-      case 'status': { const l = await statusOf(row, [String(body.tx)], false); return out(l.length ? fromStatus(l[0]) : { ok: false, error: 'Không tìm thấy hóa đơn' }); }
+      case 'status': { const l = await statusOf(row, [String(body.tx)], false, String(body.series || '') || undefined); return out(l.length ? fromStatus(l[0]) : { ok: false, error: 'Không tìm thấy hóa đơn' }); }
       case 'view': {
         const { status, j } = await call(row, '/invoice/publishview', { body: [String(body.tx)] });
         const l = parseList(pick(j, 'Data'))[0]; return out(l && pick(l, 'Link') ? { ok: true, link: pick(l, 'Link') } : { ok: false, error: errText(j, status) });

@@ -1258,12 +1258,12 @@ function viewInvoice(id) {
     <tr><td>Giảm giá</td><td class="right">${money(i.disc - (i.round || 0))}</td></tr>${i.round ? `<tr><td>Làm tròn</td><td class="right">${money(i.round)}</td></tr>` : ''}<tr><td><b>Khách cần trả</b></td><td class="right"><b>${money(i.total)}</b></td></tr>
     <tr><td>Đã trả (${METHODS[i.method]})</td><td class="right">${money(i.paid)}</td></tr><tr><td>Ghi nợ</td><td class="right">${money(i.debt)}</td></tr></table>
     ${i.note ? `<p>Ghi chú: ${esc(i.note)}</p>` : ''}${i.status === 'cancel' ? '<p class="tag bad">Hóa đơn đã hủy</p>' : ''}
-    ${i.ei ? `<div class="card" style="margin-top:10px;padding:10px"><b>Hóa đơn điện tử:</b> ${i.ei.st === 'ok' ? `<span class="tag ok">Đã xuất</span> Ký hiệu ${esc(i.ei.series || '')} · Số ${esc(i.ei.no || '…')}${i.ei.code ? ' · Mã CQT ' + esc(i.ei.code) : ''} · Mã tra cứu <b>${esc(i.ei.tx || '')}</b>`
+    ${i.ei ? `<div class="card" style="margin-top:10px;padding:10px"><b>Hóa đơn điện tử:</b> ${i.ei.st === 'ok' ? `<span class="tag ok">Đã xuất</span> Ký hiệu ${esc(i.ei.series || '')} · Số ${esc(i.ei.no || '…')}${i.ei.code ? ' · Mã CQT ' + esc(i.ei.code) : ''} · Mã tra cứu <b>${esc(i.ei.tx || '')}</b>${i.ei.sign ? ' · Có chữ ký số' : ''}${i.ei.bad && !i.ei.code ? '<div class="small" style="color:var(--bad)">Cơ quan thuế chưa chấp nhận hóa đơn này. Mở MISA để xem lý do.</div>' : ''}`
       : i.ei.st === 'err' ? `<span class="tag bad">Lỗi</span> <span class="small">${esc(i.ei.err || '')}</span>` : '<span class="tag warn">Đang chờ gửi</span>'}
       ${i.buyer && i.buyer.taxcode ? `<div class="small">Người mua: ${esc(i.buyer.legalName || '')} – MST ${esc(i.buyer.taxcode)} – ${esc(i.buyer.address || '')}</div>` : ''}</div>` : ''}
     ${invReturns(i.code).map(r => `<p class="small"><span class="tag warn">Trả hàng ${r.code}</span> ${dtStr(r.date)} · ${r.items.map(l => esc(l.name) + ' ' + qty(l.qty) + ' ' + esc(l.unit)).join(', ')} · hoàn ${money(r.total)} đ (${r.method === 'debt' ? 'trừ công nợ' : METHODS[r.method]})</p>`).join('')}`,
     `${isOwner() && i.status === 'done' && !invReturns(i.code).length ? `<button class="btn bad" onclick="cancelInvoice('${i.id}')">Hủy hóa đơn</button>` : ''}
-     ${isOwner() && i.status === 'done' && i.items.some(l => l.qty - (l.ret || 0) > 0) ? `<button class="btn" onclick="returnForm('${i.id}')">↩ Trả hàng</button>` : ''}${window.EI && i.status === 'done' && i.ei && i.ei.st !== 'ok' ? `<button class="btn" onclick="EI.resend('${i.id}')">Gửi lại HĐĐT</button>` : ''}
+     ${isOwner() && i.status === 'done' && i.items.some(l => l.qty - (l.ret || 0) > 0) ? `<button class="btn" onclick="returnForm('${i.id}')">↩ Trả hàng</button>` : ''}${window.EI && i.status === 'done' && i.ei && i.ei.st !== 'ok' ? `<button class="btn" onclick="EI.resend('${i.id}')">Gửi lại HĐĐT</button>${isOwner() && i.ei.st === 'err' && i.ei.sign && i.ei.rej ? `<button class="btn" onclick="EI.unsign('${i.id}')">Xuất loại không chữ ký</button>` : ''}` : ''}
      ${window.EI && isOwner() && i.status === 'done' && !i.ei && EI.on() ? `<button class="btn" onclick="EI.resend('${i.id}')">Xuất HĐĐT</button>` : ''}
      ${i.ei && i.ei.st === 'ok' ? `<button class="btn" onclick="EI.view('${i.id}')">Xem HĐĐT</button>` : ''}<span class="sp"></span>
      <button class="btn" onclick="closeModal()">Đóng</button><button class="btn pri" onclick="printInvoice('${i.id}')">In lại</button>`, { wide: true });
@@ -2227,21 +2227,24 @@ const EI = (() => {
     if (!on()) return false; const m = cfg().mode || 'all';
     return m === 'all' || (m === 'bank' && inv.method !== 'cash') || !!inv.buyer;
   }
-  function mark(inv) { if (want(inv)) inv.ei = { st: 'wait', dev: devTag() }; }
+  // Khách công ty (có mã số thuế) và đã chọn ký hiệu có chữ ký số: ghi vào hóa đơn ngay lúc bán, gửi lại vẫn đúng loại đó.
+  const fresh = inv => ({ st: 'wait', dev: devTag(), ...(cfg().signed && inv.buyer && inv.buyer.taxcode ? { sign: true } : {}) });
+  function mark(inv) { if (want(inv)) inv.ei = fresh(inv); }
   function saleOf(inv) {
     const c = partner(inv.cust), b = inv.buyer || {};
-    return { id: inv.id, code: inv.code, date: inv.date, method: inv.method, disc: inv.disc, shopName: DB.settings.name,
+    return { id: inv.id, code: inv.code, date: inv.date, method: inv.method, disc: inv.disc, shopName: DB.settings.name, ...(inv.ei && inv.ei.sign ? { sign: true } : {}),
       lines: inv.items.map(l => ({ code: (prod(l.pid) || {}).code || '', name: l.name, unit: l.unit, qty: l.qty, price: l.price })),
       buyer: { name: b.name || (c ? c.name : ''), legalName: b.legalName || '', taxcode: b.taxcode || '', address: b.address || '', email: b.email || '', phone: b.phone || (c ? c.phone : '') || '' } };
   }
   async function send(inv) {
     const e = inv.ei; if (!e || e.st === 'ok' || inv.status !== 'done') return;
-    if (stale()) { if (e.st !== 'err' || e.err !== badSeries(cfg().series)) { Object.assign(e, { st: 'err', err: badSeries(cfg().series), retry: true, n: 0 }); save(); paint(); } return; }
+    if (stale() && !e.sign) { if (e.st !== 'err' || e.err !== badSeries(cfg().series)) { Object.assign(e, { st: 'err', err: badSeries(cfg().series), retry: true, n: 0 }); save(); paint(); } return; }
     let r; try { r = await Sync.fn('meinvoice', { action: 'publish', sale: saleOf(inv) }); } catch (x) { r = { ok: false, error: x.message || String(x), retry: true }; }
-    if (!r.ok && /InvoiceTemplateNotExist/.test(r.error || '')) r.error = badSeries(cfg().series);
+    if (!r.ok && /InvoiceTemplateNotExist/.test(r.error || '')) r.error = badSeries(e.sign ? cfg().signed : cfg().series);
+    if (!r.ok && /CallSignServiceFail|SignEsignHSMError|CertBy|CertRev/.test(r.error || '')) r.error = 'MISA chưa ký được hóa đơn này, kiểm tra lại chữ ký số trên MISA (' + r.error + ')';
     const cur = DB.invoices.find(i => i.id === inv.id); if (!cur || !cur.ei) return; // dữ liệu có thể đã được tải lại khi đang gửi
-    if (r.ok) Object.assign(cur.ei, { st: 'ok', tx: r.tx, no: r.no, code: r.code, series: r.series, err: '', at: Date.now() });
-    else Object.assign(cur.ei, { st: 'err', err: r.error || 'Lỗi', retry: !!r.retry, n: (cur.ei.n || 0) + 1 });
+    if (r.ok) Object.assign(cur.ei, { st: 'ok', tx: r.tx, no: r.no, code: r.code, series: r.series, err: '', rej: false, at: Date.now() });
+    else Object.assign(cur.ei, { st: 'err', err: r.error || 'Lỗi', retry: !!r.retry, rej: !!r.rejected, n: (cur.ei.n || 0) + 1 });
     save(); paint();
   }
   // Gửi các hóa đơn đang chờ. Mặc định chỉ gửi hóa đơn do chính máy này bán (tránh hai máy cùng gửi).
@@ -2254,7 +2257,7 @@ const EI = (() => {
       for (const inv of q) { await send(inv); if (!navigator.onLine) break; }
       // Hóa đơn đã phát hành nhưng chưa có mã của cơ quan thuế: hỏi lại.
       for (const inv of DB.invoices.filter(i => i.ei && i.ei.st === 'ok' && !i.ei.code && i.ei.tx && (i.ei.dev || '') === tag && Date.now() - (i.ei.at || 0) < 864e5).slice(0, 5)) {
-        try { const r = await Sync.fn('meinvoice', { action: 'status', tx: inv.ei.tx }); if (r.ok && r.code) { inv.ei.code = r.code; save(); } } catch (x) { }
+        try { const r = await Sync.fn('meinvoice', { action: 'status', tx: inv.ei.tx, series: inv.ei.series }); if (r.ok && (+r.tax === 3 || +r.tax === 4) && !inv.ei.bad) { inv.ei.bad = true; save(); } if (r.ok && r.code) { inv.ei.code = r.code; save(); } } catch (x) { }
       }
     });
   }
@@ -2289,6 +2292,10 @@ const EI = (() => {
     const box = document.getElementById('ei-box'); if (!box || !Sync.on()) return;
     Sync.fn('meinvoice', { action: 'info' }).then(r => { window._eiInfo = r; draw(); }).catch(x => { box.innerHTML = `<p class="small" style="color:var(--bad)">Chưa kết nối được máy chủ hóa đơn: ${esc(x.message || x)}</p>`; });
   }
+  function signedOpts(list, cur) {
+    const l = list.concat((cfg().avail || []).concat(cur || []).filter(s => !list.some(t => t.series === s)).map(s => ({ series: s })));
+    return l.map(t => `<option value="${esc(t.series)}" ${t.series === cur ? 'selected' : ''}>${esc(t.series)} – có chữ ký số</option>`).join('');
+  }
   function draw() {
     const box = document.getElementById('ei-box'), r = window._eiInfo || {}; if (!box) return;
     const c = cfg(), pw = (id, ph) => `<input id="${id}" class="in" type="password" autocomplete="new-password" placeholder="${ph}">`;
@@ -2309,6 +2316,8 @@ const EI = (() => {
         <div class="grid2"><label class="f"><span>Ký hiệu hóa đơn</span><select id="ei-series" class="in">${series.map(t => `<option value="${esc(t.series)}" data-t="${esc(t.templateNo || '')}" ${t.series === (c.series || r.series) ? 'selected' : ''}>${esc(t.series)}${t.mtt ? ' – máy tính tiền' : ''}${t.name ? ' – ' + esc(t.name) : ''}</option>`).join('') || '<option value="">Bấm “Kết nối MISA” để tải ký hiệu</option>'}</select></label>
         <label class="f"><span>Thuế suất GTGT (hóa đơn ký hiệu bắt đầu bằng 1)</span><select id="ei-vat" class="in">${EI_VATS.map(([v, l]) => `<option value="${v}" ${(c.vat || r.vat || 'KCT') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
         <label class="f"><span>Xuất hóa đơn điện tử cho</span><select id="ei-mode" class="in">${Object.entries(EI_MODES).map(([k, l]) => `<option value="${k}" ${(c.mode || 'all') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+        <label class="f"><span>Khách công ty (đơn có mã số thuế)</span><select id="ei-signed" class="in"><option value="">Như khách lẻ, không hiện chữ ký số</option>${signedOpts(series, c.signed || '')}</select></label>
+        <div class="row small" style="margin:-4px 0 8px"><button class="btn sm" onclick="EI.certs()">Kiểm tra chữ ký số ở MISA</button><span class="mut" id="ei-certs"></span></div>
         <label class="row" style="margin:6px 0 10px"><input type="checkbox" id="ei-on" ${c.on ? 'checked' : ''}> <b>Bật xuất hóa đơn điện tử khi thanh toán</b></label>
         <button class="btn pri" onclick="EI.saveCfg()">Lưu</button>
         <p class="small mut">Hóa đơn bán hàng (ký hiệu bắt đầu bằng <b>2</b>, dành cho hộ kinh doanh) không có thuế suất. Thuế suất của hàng hải sản tươi sống: hỏi kế toán hoặc MISA cho đúng loại hình của cửa hàng. Giá bán trong phần mềm được hiểu là giá đã gồm thuế.</p>
@@ -2336,10 +2345,13 @@ const EI = (() => {
     const sel = $('#ei-series'), o = sel && sel.selectedOptions[0];
     if (!o || !o.value) return alert('Chọn ký hiệu hóa đơn');
     const series = o.value, templateNo = o.dataset.t || '', vat = $('#ei-vat').value, mode = $('#ei-mode').value, en = $('#ei-on').checked;
+    const sg = $('#ei-signed').selectedOptions[0], signed = sg ? sg.value : '', old = cfg().signed || '';
+    if (signed && signed !== old && !confirmBox(`Từ giờ đơn có mã số thuế sẽ xuất theo ký hiệu ${signed}, có chữ ký số. Khách lẻ vẫn theo ${series}. Đồng ý?`)) return;
     if (en && series.charAt(4) !== 'M' && !confirmBox(`Ký hiệu ${series} không phải hóa đơn máy tính tiền (ký tự thứ 5 không phải M). Hóa đơn thường cần chữ ký số HSM. Vẫn dùng ký hiệu này?`)) return;
     try {
-      const r = await Sync.fn('meinvoice', { action: 'series', series, templateNo, vat }); if (!r.ok) return alert(r.error);
-      DB.settings.ei = { ...cfg(), on: en, mode, series }; save(); toast(en ? 'Đã bật hóa đơn điện tử' : 'Đã lưu (chưa bật)'); render();
+      const r = await Sync.fn('meinvoice', { action: 'series', series, templateNo, vat, ...(signed && signed !== old ? { signedSeries: signed } : {}) }); if (!r.ok) return alert(r.error);
+      if (signed && signed !== old && r.signedSeries !== signed) return alert('Máy chủ hóa đơn chưa có bản mới, nên chưa bật được chữ ký số.');
+      DB.settings.ei = { ...cfg(), on: en, mode, series, signed }; save(); toast(en ? 'Đã bật hóa đơn điện tử' : 'Đã lưu (chưa bật)'); render();
     } catch (x) { alert(x.message || x); }
   }
   async function view(id) {
@@ -2350,13 +2362,26 @@ const EI = (() => {
   }
   async function resend(id) {
     const inv = DB.invoices.find(i => i.id === id); if (!inv) return;
-    if (!inv.ei) inv.ei = { st: 'wait', dev: devTag() }; else if (inv.ei.st !== 'ok') Object.assign(inv.ei, { st: 'wait', n: 0 });
+    if (!inv.ei) inv.ei = fresh(inv); else if (inv.ei.st !== 'ok') Object.assign(inv.ei, { st: 'wait', n: 0 });
     save(); toast('Đang gửi hóa đơn điện tử…'); await enqueue(() => send(inv));
     const c = DB.invoices.find(i => i.id === id); toast(c.ei.st === 'ok' ? 'Đã xuất hóa đơn điện tử' : 'Chưa xuất được: ' + c.ei.err); viewInvoice(id); render();
   }
+  // MISA không ký được: cho xuất hóa đơn thường (không hiện chữ ký) để khách có hóa đơn. Chỉ khi chắc chắn bản có chữ ký chưa phát hành.
+  async function unsign(id) {
+    const inv = DB.invoices.find(i => i.id === id); if (!inv || !inv.ei || inv.ei.st !== 'err' || !inv.ei.sign || !inv.ei.rej) return;
+    if (!confirmBox(`Xuất hóa đơn ${inv.code} theo ký hiệu ${cfg().series}, không hiện chữ ký số? Gửi rồi không đổi lại được.`)) return;
+    inv.ei.sign = false; inv.ei.rej = false; await resend(id);
+  }
+  // Hỏi MISA (không xuất hóa đơn nào) xem tài khoản đã có chữ ký số ký được hóa đơn gửi từ app chưa.
+  async function certs() {
+    const b = $('#ei-certs'); if (b) b.textContent = 'Đang hỏi MISA…'; let t;
+    try { const r = await Sync.fn('meinvoice', { action: 'certs' }); t = !r.ok ? r.error : r.count ? 'MISA đã có chữ ký số dùng được. Chọn ký hiệu có chữ ký số ở ô trên rồi bấm Lưu.' : 'Chưa có chữ ký số dùng được cho hóa đơn gửi từ app. Nhờ MISA nối chữ ký loại MISA eSign nâng cao vào meInvoice.'; }
+    catch (x) { t = x.message || String(x); }
+    const c = $('#ei-certs'); if (c) c.textContent = t;
+  }
   setInterval(() => { if (!document.hidden) run(); }, 30000);
   window.addEventListener('online', () => run());
-  return { on, mark, run, afterSale, card, connect, twofa, saveCfg, view, resend, tag, queueHTML };
+  return { on, mark, run, afterSale, card, connect, twofa, saveCfg, view, resend, unsign, certs, tag, queueHTML };
 })();
 window.EI = EI;
 
