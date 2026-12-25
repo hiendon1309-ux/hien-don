@@ -125,7 +125,7 @@ table.pl td,table.pl th{white-space:nowrap}
 .amtk{display:flex;align-items:center;border:1px solid var(--line);border-radius:8px;background:#fff;padding-right:11px}
 .amtk:focus-within{outline:2px solid #4fc3f780;border-color:var(--pri)}
 .amtk input.in,.ci .ctl .amtk input{flex:1;width:100%;border:0;outline:0;background:none;padding-right:0;text-align:right}
-.amtk i{font-style:normal;opacity:.6}
+.amtk i{font-style:normal}
 .amtk i[hidden]{display:none}
 .ci .ctl .amtk{width:120px;font-weight:600;padding-right:8px}
 .keypad{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
@@ -1037,12 +1037,30 @@ function amtHint(i, v, k) {
   i.nextElementSibling.hidden = !k;
   if (i.id === 'w-t') $('#w-a').textContent = money(v) + ' đ'; else i.parentNode.previousElementSibling.textContent = 'Thành tiền = ' + money(v);
 }
+// Bấm vào ô thì vẫn thấy đủ 357.000 và bôi đen cả số (i._full). Gõ luôn là thay số mới. Bỏ bôi đen để sửa từng số thì trước phím
+// đầu tiên mới đổi sang cách gõ theo nghìn (357, ".000" hiện ngay sau), để xóa lùi vài số không làm 1.250.000 thành 1.250.
+function amtOpen(i) {
+  const t = i.value, a = i.selectionStart, b = i.selectionEnd;
+  if (!i._full || (a === 0 && b === t.length)) return;
+  i._full = false; const v = +t.replace(/\D/g, ''), s = amtText(v);
+  if (s !== t) { const p = x => /\D/.test(s) ? s.length : Math.min(s.length, t.slice(0, x).replace(/\D/g, '').length); i.value = s; i.setSelectionRange(p(a), p(b)); }
+  amtHint(i, v, amtOf(s).k);
+}
+// i._moi: vừa bấm vào ô, chưa gõ gì. Lúc này số đầu tiên luôn THAY số cũ, kể cả khi trình duyệt làm mất phần bôi đen (580.000, gõ 599 ra 599.000).
+// Muốn sửa từng số: dùng phím mũi tên trước, hoặc xóa lùi khi đang gõ dở.
+function amtKey(i, e) {
+  if (/^(Arrow|Home|End)/.test(e.key)) i._moi = false;
+  else if (i._moi && (/^\d$/.test(e.key) || e.keyCode === 229)) i.select();
+  amtOpen(i);
+}
+// Bấm kiểu gì vào ô (một lần, nhiều lần, bấm đúp, chạm) cũng bôi đen cả số.
+function amtUp(i, e) { e.preventDefault(); i._moi = true; i.select(); }
 // Ghi khối lượng thì ra thành tiền, ghi thành tiền thì ra khối lượng. WGH.amt có giá trị khi ô ghi sau cùng là thành tiền.
-const WGH = { id: '', price: 0, amt: null, f: 'w-q', fresh: true, sel: false };
+const WGH = { id: '', price: 0, amt: null, f: 'w-q' };
 function weighModal(id) {
   const p = prod(id), price = priceFor(p, POS.cust);
-  Object.assign(WGH, { id, price, amt: null, f: 'w-q', fresh: true, sel: false });
-  const ev = `oninput="weighIn(this)" onfocus="weighFocus(this)" onmouseup="weighUp(this,event)" onkeydown="if(event.key==='Enter')weighOk('${id}');else if(/^(Arrow|Home|End)/.test(event.key))WGH.fresh=WGH.sel=false"`;
+  Object.assign(WGH, { id, price, amt: null, f: 'w-q' });
+  const ev = `oninput="weighIn(this)" onfocus="weighFocus(this)" onmousedown="this._moi=true" onmouseup="amtUp(this,event)" onkeydown="amtKey(this,event);if(event.key==='Enter')weighOk('${id}')"`;
   modal(esc(p.name), `<div class="mut">Giá: <b>${money(price)}</b> / ${esc(p.unit)}</div>
     <div class="grid2" style="margin-top:10px">
     <label class="f"><span>Khối lượng (${esc(p.unit)})</span>
@@ -1055,23 +1073,22 @@ function weighModal(id) {
     `<button class="btn" onclick="closeModal()">Hủy</button><button class="btn pri big" onclick="weighOk('${id}')">Thêm vào đơn</button>`);
 }
 function weighFocus(i) {
-  WGH.f = i.id; WGH.fresh = true;
-  if (i.id === 'w-t') { const v = WGH.amt ?? Math.round(numQ($('#w-q').value) * WGH.price); i.value = amtText(v); amtHint(i, v, amtOf(i.value).k); }
+  WGH.f = i.id; i._moi = true;
+  if (i.id === 'w-t') { const v = WGH.amt ?? Math.round(numQ($('#w-q').value) * WGH.price); i.value = v ? money(v) : ''; i._full = v > 0; amtHint(i, v, !v); }
   $('#kp-c').textContent = i.id === 'w-t' ? '000' : ',';
-  WGH.sel = true; i.select();
+  i.select();
 }
-// Lần bấm chuột đầu tiên vào ô luôn để lại số được bôi đen; bấm thêm lần nữa thì đặt con trỏ như bình thường.
-function weighUp(i, e) { if (WGH.sel) { WGH.sel = false; e.preventDefault(); i.select(); } else WGH.fresh = false; }
 function weighIn(i) {
-  WGH.fresh = WGH.sel = false; const t = $('#w-t');
+  i._moi = i._full = false; const t = $('#w-t');
   if (i.id === 'w-q') { const v = Math.round(numQ(i.value) * WGH.price); WGH.amt = null; t.value = money(v); amtHint(t, v, false); return; }
   const { v, k } = amtOf(i.value);
   WGH.amt = v; amtHint(i, v, k); $('#w-q').value = v && WGH.price > 0 ? qIn(qtyOf(v, WGH.price)) : '';
 }
 // Phím trên màn hình ghi vào đúng chỗ con trỏ: phần đang bôi đen bị thay hẳn, không nối thêm vào số cũ.
 function kp(k) {
-  const i = $('#' + WGH.f), tien = WGH.f === 'w-t', n = i.value.length; let a = i.selectionStart ?? n, b = i.selectionEnd ?? n;
-  if (a === b && WGH.fresh) { a = 0; b = n; }
+  const i = $('#' + WGH.f), moi = i._moi !== false; if (!moi) amtOpen(i);
+  const tien = WGH.f === 'w-t', n = i.value.length; let a = i.selectionStart ?? n, b = i.selectionEnd ?? n;
+  if (moi) { a = 0; b = n; }
   const v = i.value.slice(0, a), sau = i.value.slice(b); let r;
   if (k === '⌫' && a < b) r = v;
   else if (tien) r = !sau ? kpAmt(v, k) : k === '⌫' ? v.slice(0, -1) : v + (k === ',' ? '000' : k);
@@ -1147,7 +1164,7 @@ function drawCart() {
       <span class="sp"></span><span class="small mut">×</span>
       <input class="in pin" inputmode="numeric" value="${money(l.price)}" ${isOwner() ? '' : 'readonly'} onchange="setPrice(${i},this.value)">
     </div>
-    ${UNITS_WEIGHT.includes(l.unit) && l.price > 0 ? `<div class="ctl"><span class="sp"></span><span class="small mut">Thành tiền</span><div class="amtk" onclick="this.firstElementChild.focus()"><input class="in" style="font:inherit" inputmode="numeric" autocomplete="off" value="${money(lineAmt(l))}" onfocus="amtFocus(this)" onmouseup="if(this._sel){this._sel=false;event.preventDefault();this.select()}" oninput="amtLive(this)" onblur="amtBlur(this)" onchange="setAmt(${i},this.value)"><i hidden>.000</i></div></div>`
+    ${UNITS_WEIGHT.includes(l.unit) && l.price > 0 ? `<div class="ctl"><span class="sp"></span><span class="small mut">Thành tiền</span><div class="amtk" onclick="this.firstElementChild.focus()"><input class="in" style="font:inherit" inputmode="numeric" autocomplete="off" value="${money(lineAmt(l))}" onfocus="amtFocus(this)" onmousedown="this._moi=true" onmouseup="amtUp(this,event)" oninput="amtLive(this)" onkeydown="amtKey(this,event)" onblur="amtBlur(this)" onchange="setAmt(${i},this.value)"><i hidden>.000</i></div></div>`
       : `<div class="right" style="font-weight:600;margin-top:4px">${money(lineAmt(l))}</div>`}</div>`).join('')
       : '<div class="empty">Chưa có hàng trong đơn.<br>Bấm vào sản phẩm để thêm.</div>'}</div>
   <div class="sum">
@@ -1171,14 +1188,19 @@ function drawCart() {
   </div>`;
   drawCartToggle();
   persistDrafts();
+  if (AMT_TAP.k >= 0) { const { k, n } = AMT_TAP; AMT_TAP.k = -1; setTimeout(() => { const x = document.querySelectorAll('#pos-r .amtk input'); if (x.length === n && !$('#modal-root').innerHTML) x[k].focus(); }, 0); }
 }
+// Vừa sửa số cân rồi bấm luôn sang ô thành tiền: đơn vẽ lại giữa lúc bấm nên cú bấm bị mất. Nhớ ô đang bấm để đặt lại con trỏ.
+const AMT_TAP = { k: -1, n: 0 };
+document.addEventListener('pointerdown', e => { const x = [...document.querySelectorAll('#pos-r .amtk')]; AMT_TAP.n = x.length; AMT_TAP.k = x.findIndex(b => b.contains(e.target)); }, true);
+['pointerup', 'pointercancel'].forEach(t => document.addEventListener(t, () => { AMT_TAP.k = -1; }, true));
 function chgQty(i, d) { const l = POS.cart[i]; l.qty = Math.max(0, +(l.qty + d).toFixed(3)); delete l.amt; if (!l.qty) POS.cart.splice(i, 1); POS.paid = null; drawCart(); }
 function setQty(i, v) { const q = numQ(v); if (q <= 0) POS.cart.splice(i, 1); else { POS.cart[i].qty = q; delete POS.cart[i].amt; } POS.paid = null; drawCart(); }
 function setPrice(i, v) { const l = POS.cart[i]; l.price = num(v); delete l.amt; POS.paid = null; drawCart(); }
 // Ô thành tiền trong đơn: cùng cách gõ với khung nhập cân. Lúc không gõ thì luôn hiện đủ số tiền.
-function amtFocus(i) { i._v = +i.value.replace(/\D/g, ''); i.value = amtText(i._v); amtLive(i); i._sel = true; i.select(); }
-function amtLive(i) { i._sel = false; const { v, k } = amtOf(i.value); amtHint(i, v, k); }
-function amtBlur(i) { const v = i.value === amtText(i._v) ? i._v : amtOf(i.value).v; i.value = money(v); amtHint(i, v, false); i.parentNode.previousElementSibling.textContent = 'Thành tiền'; }
+function amtFocus(i) { i._v = +i.value.replace(/\D/g, ''); i._full = i._moi = true; i.select(); }
+function amtLive(i) { i._moi = i._full = false; const { v, k } = amtOf(i.value); amtHint(i, v, k); }
+function amtBlur(i) { const v = i._full || i.value === amtText(i._v) ? i._v : amtOf(i.value).v; i.value = money(v); amtHint(i, v, false); i.parentNode.previousElementSibling.textContent = 'Thành tiền'; }
 function setAmt(i, v) {
   const l = POS.cart[i], a = amtOf(v).v;
   if (a < AMT_MIN) toast('Nhập thành tiền từ ' + money(AMT_MIN) + ' đ'); else { l.amt = a; l.qty = qtyOf(a, l.price); POS.paid = null; }
