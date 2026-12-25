@@ -7,7 +7,7 @@ const eq = (a, b, m) => { const ok = JSON.stringify(a) === JSON.stringify(b); ok
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const P = (code, name, unit, price, price2 = 0) => ({ id: code, code, name, cat: 'X', unit, cost: 0, price, price2, stock0: 0, stock: 100, barcode: '', active: true });
 const FX = { v: 1, ledger: 1, catalogVer: 99, firstRun: false, settings: { name: 'Test' }, seq: {}, partners: [], invoices: [], purchases: [], cash: [], checks: [], returns: [],
-  staff: [{ id: 'chu', name: 'Chu', role: 'chu', pin: '61c2ef97', active: true }], products: [P('A', 'Tôm thẻ', 'kg', 300000), P('B', 'Ghẹ to', 'kg', 580000), P('D', 'Hàu', 'con', 10000)] };
+  staff: [{ id: 'chu', name: 'Chu', role: 'chu', pin: '61c2ef97', active: true }, { id: 'nv', name: 'Nhân viên', role: 'nv', pin: 'x', active: true }], products: [P('A', 'Tôm thẻ', 'kg', 300000), P('B', 'Ghẹ to', 'kg', 580000), P('D', 'Hàu', 'con', 10000)] };
 
 (async () => {
   const errs = [], vc = new VirtualConsole(); vc.on('jsdomError', e => { if (!/Not implemented/.test(e.message)) errs.push(e.message); });
@@ -100,6 +100,12 @@ const FX = { v: 1, ledger: 1, catalogVer: 99, firstRun: false, settings: { name:
   click(box()); box().blur(); eq([box().value, lab(), box().nextElementSibling.hidden, pay()[0]], ['220.000', 'Thành tiền', true, 220000], 'bấm vào rồi đi ra, không đổi gì');
   click(box()); back(1); key('Enter'); eq([box().value, pay()[0]], ['220.000', 220000], 'để trống thì giữ số cũ');
   ev('setQty(0,"0,333")'); eq(box().value, '99.900', 'số lẻ'); click(box()); box().blur(); eq([box().value, 'amt' in J('POS.cart[0]')], ['99.900', false], 'số lẻ không bị đổi');
+
+  for (const [u, ten] of [['chu', 'chủ'], ['nv', 'nhân viên']]) {
+    w.sessionStorage.setItem('akpos_user', u); await open(); keys('2'); key('Enter'); eq([d.querySelectorAll('.ci input')[1].readOnly, box().readOnly, box().disabled], [u === 'nv', false, false], ten + ': ô thành tiền trong đơn sửa được');
+    press(box()); keys('350'); key('Enter'); eq([box().value, pay()[0]], ['350.000', 350000], ten + ': bấm vào ô, gõ 350'); d.querySelector('.ci .amtk').click(); keys('1250'); key('Enter'); eq([box().value, pay()[0]], ['1.250.000', 1250000], ten + ': bấm cạnh ô, gõ 1250');
+  }
+  w.sessionStorage.setItem('akpos_user', 'chu');
 
   console.log('Đơn và dữ liệu hóa đơn');
   await money(); keys('357'); key('Enter'); ev("POS.method='cash';checkout(false)"); await wait(50); const inv = J('DB.invoices[DB.invoices.length-1]');
