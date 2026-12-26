@@ -86,6 +86,16 @@ const FX = { v: 1, ledger: 1, catalogVer: 99, firstRun: false, settings: { name:
   await open(); eq(press(T()), [true, 0, 7], 'nhả chuột vẫn còn bôi đen'); tap('300'); eq(seen()[1], '300.000 đ', 'bấm vào ô rồi bấm 300'); await money(); keys('3005'); eq(press(T()), [true, 0, 4], 'đang gõ dở mà bấm vào ô thì bôi đen cả số');
 await open(); press(T()); caret(T(), 7); tap('5'); eq(seen()[1], '3.005.000 đ', 'dùng phím mũi tên bỏ bôi đen thì mới nối thêm');
 
+  const box = () => d.querySelectorAll('.ci input')[2]; const duoi = () => { const o = d.querySelector('.ci .amtr').nextElementSibling; return o.hidden ? '' : o.textContent; };
+  console.log('Không có số thừa ở phía trước');
+  const dong = () => d.querySelector('.ci .amtr').textContent.trim() + '|' + box().value + (box().nextElementSibling.hidden ? '' : '.000') + '|' + duoi();
+  for (const [ten, go] of [['bàn phím', keys], ['bộ gõ', imeKeys]]) { await open('Ghẹ to'); keys('1'); key('Enter'); click(box()); go('599'); eq(dong(), 'Thành tiền.000|599.000|', `trong đơn, ${ten}: gõ 599 chỉ thấy 599.000`); key('Enter'); eq([dong(), pay()[0]], ['Thành tiền.000|599.000|', 599000], 'Enter xong cũng vậy'); }
+  click(box()); keys('357000'); eq(dong(), 'Thành tiền.000|357000|= 357.000 đ', 'gõ đủ số: số đọc được nằm dưới ô');
+  await money(); keys('000599'); eq([seen()[0], seen()[1]], ['599.000', '599.000 đ'], 'số 0 đứng đầu không vào ô (bàn phím)'); await money(); tap('000599'); eq([seen()[0], seen()[1]], ['599.000', '599.000 đ'], 'số 0 đứng đầu không vào ô (màn hình)');
+  await money(); tap(['000']); tap('599'); eq(seen()[0], '599.000', 'phím 000 rồi 599'); await money(); key('Backspace'); keys('0599'); eq(seen()[0], '599.000', 'xóa hết, gõ 0599'); await money(); keys('500'); eq(seen()[1], '500.000 đ', 'số 0 ở giữa và cuối vẫn gõ được');
+  await open(); keys('0,5'); eq(Q().value, '0,5', 'ô cân vẫn gõ được 0,5'); await open(); tap('0,5'); eq(Q().value, '0,5', 'ô cân, phím màn hình 0,5');
+  if ($('#w-p')) { click($('#w-p')); keys('25'); const r = $('#w-p').closest('.amtr'); eq([r.textContent.trim(), $('#w-p').value, r.nextElementSibling.hidden], ['Giá bán (đ/kg)\n    .000', '25', true], 'ô giá bán: chữ phía trước giữ nguyên'); }
+
   console.log('Bấm vào vẫn đủ số 0, sửa từng số');
   const own = v => { ev(`setAmt(0,'${v}')`); };
   await money(); eq([T().value, T().selectionStart, T().selectionEnd, seen()[1]], ['300.000', 0, 7, '300.000 đ'], 'khung cân: bấm vào vẫn đủ 300.000, bôi đen hết'); keys('3'); eq(seen()[0], '3.000', 'gõ số đầu thấy ngay .000'); 
@@ -103,9 +113,9 @@ await open(); press(T()); caret(T(), 7); tap('5'); eq(seen()[1], '3.005.000 đ',
   await money(); keys('35'); ev('persistDrafts()'); w.dispatchEvent(new w.StorageEvent('storage', { key: 'akpos_v1' })); await wait(20); keys('7'); eq([d.activeElement.id, seen()[1]], ['w-t', '357.000 đ'], 'con trỏ không nhảy sang ô tìm hàng');
 
   console.log('Sửa thành tiền trong đơn');
-  await open(); keys('1'); key('Enter'); const box = () => d.querySelectorAll('.ci input')[2], lab = () => d.querySelector('.ci .amtk').previousElementSibling.textContent;
+  await open(); keys('1'); key('Enter'); const lab = () => d.querySelector('.ci .amtk').previousElementSibling.textContent;
   eq([box().value, lab()], ['300.000', 'Thành tiền'], 'bình thường hiện đủ'); click(box()); eq([box().value, box().nextElementSibling.hidden, box().selectionStart, box().selectionEnd], ['300.000', true, 0, 7], 'bấm vào: vẫn đủ 300.000, bôi đen hết'); rewrites = 0;
-  imeKeys('1250'); eq([lab(), rewrites], ['Thành tiền = 1.250.000', 0], 'đang gõ thấy đủ số tiền'); key('Enter'); eq([box().value, ...pay()], ['1.250.000', 1250000, [1250000]], 'gõ 1250');
+  imeKeys('1250'); eq([lab(), duoi(), rewrites], ['Thành tiền', '= 1.250.000 đ', 0], 'đang gõ thấy đủ số tiền ở dưới ô, không thêm số ở phía trước'); key('Enter'); eq([box().value, ...pay()], ['1.250.000', 1250000, [1250000]], 'gõ 1250');
   click(box()); keys('357'); key('Enter'); eq([box().value, J('POS.cart[0].qty'), ...pay()], ['357.000', 1.19, 357000, [357000]], 'gõ 357');
   click(box()); keys('357000'); key('Enter'); eq(pay()[0], 357000, 'gõ 357000'); click(box()); back(1); keys('220'); key('Enter'); eq(pay()[0], 220000, 'xóa rồi gõ lại');
   eq(press(box()), [true, 0, 7], 'dòng trong đơn: nhả chuột vẫn còn bôi đen'); keys('357'); mark(box(), 0, 3); keys('300'); key('Enter'); eq([box().value, pay()[0]], ['300.000', 300000], 'dòng trong đơn: bôi đen rồi gõ 300');
