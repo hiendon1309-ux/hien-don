@@ -7,7 +7,7 @@ const eq = (a, b, m) => { const ok = JSON.stringify(a) === JSON.stringify(b); ok
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const P = (code, name, unit, price, price2 = 0) => ({ id: code, code, name, cat: 'X', unit, cost: 0, price, price2, stock0: 0, stock: 100, barcode: '', active: true });
 const FX = { v: 1, ledger: 1, catalogVer: 99, firstRun: false, settings: { name: 'Test' }, seq: {}, partners: [], invoices: [], purchases: [], cash: [], checks: [], returns: [],
-  staff: [{ id: 'chu', name: 'Chu', role: 'chu', pin: '61c2ef97', active: true }, { id: 'nv', name: 'Nhân viên', role: 'nv', pin: 'x', active: true }], products: [P('A', 'Tôm thẻ', 'kg', 300000), P('B', 'Ghẹ to', 'kg', 580000), P('D', 'Hàu', 'con', 10000)] };
+  staff: [{ id: 'chu', name: 'Chu', role: 'chu', pin: '61c2ef97', active: true }, { id: 'nv', name: 'Nhân viên', role: 'nv', pin: 'x', active: true }], products: [P('A', 'Tôm thẻ', 'kg', 300000), P('B', 'Ghẹ to', 'kg', 580000), P('D', 'Hàu', 'con', 10000), P('N', 'Ngao trắng', 'kg', 30000)] };
 
 (async () => {
   const errs = [], vc = new VirtualConsole(); vc.on('jsdomError', e => { if (!/Not implemented/.test(e.message)) errs.push(e.message); });
@@ -132,6 +132,19 @@ await open(); press(T()); caret(T(), 7); tap('5'); eq(seen()[1], '3.005.000 đ',
     press(box()); keys('350'); key('Enter'); eq([box().value, pay()[0]], ['350.000', 350000], ten + ': bấm vào ô, gõ 350'); d.querySelector('.ci .amtk').click(); keys('1250'); key('Enter'); eq([box().value, pay()[0]], ['1.250.000', 1250000], ten + ': bấm cạnh ô, gõ 1250');
   }
   w.sessionStorage.setItem('akpos_user', 'chu');
+
+  console.log('Ô giá trong khung nhập cân (chỉ chủ cửa hàng)');
+  { const G = () => $('#w-p'), dong = () => J('POS.cart').map(l => [l.qty, l.price, l.amt || null]), gia = v => { click(G()); keys(v); }, het = () => [G().value + (G().nextElementSibling.hidden ? '' : '.000'), Q().value, T().value, $('#w-a').textContent];
+    await open('Ngao trắng'); eq([het(), d.activeElement.id], [['30.000', '1', '30.000', '30.000 đ'], 'w-q'], 'mở khung: giá chung, con trỏ ở ô cân'); gia('25'); eq(het(), ['25.000', '1', '25.000', '25.000 đ'], 'gõ 25');
+    key('Enter'); eq([d.activeElement.id, dong()], ['w-q', []], 'Enter ở ô giá sang ô cân, chưa thêm'); keys('2'); key('Enter'); eq([dong(), pay()[0]], [[[2, 25000, null]], 50000], 'ghi 2 cân: tính giá 25.000'); eq(J("prod('N').price"), 30000, 'giá chung không đổi');
+    await open('Ngao trắng'); gia('25000'); eq(het()[3], '25.000 đ', 'gõ đủ 25000'); click(T()); keys('100'); key('Enter'); eq([dong(), pay()[0]], [[[4, 25000, 100000]], 100000], 'sửa giá rồi ghi thành tiền');
+    await money('Ngao trắng'); keys('100'); gia('24'); eq(het(), ['24.000', '4,167', '100', '100.000 đ'], 'đổi giá sau khi ghi thành tiền: giữ tiền, tính lại cân'); add(); eq(pay(), [100000, [100000]], 'khách trả đúng 100.000');
+    await open('Ngao trắng'); keys('3'); gia('25'); eq(het(), ['25.000', '3', '75.000', '75.000 đ'], 'đổi giá sau khi ghi cân: giữ cân'); add(); eq(dong(), [[3, 25000, null]], 'vào đơn');
+    await open('Ngao trắng'); click(G()); tap(['2', '5', '000']); eq(het()[0], '25.000', 'phím trên màn hình'); keys('0'); eq(het()[3], '250.000 đ', 'bàn phím nối tiếp'); rewrites = 0; click(G()); imeKeys('26'); eq([het()[3], rewrites], ['26.000 đ', 0], 'bộ gõ tiếng Việt, không ghi lại ô đang gõ');
+    back(2); add(); eq([!!G(), d.activeElement.id, dong()], [true, 'w-p', []], 'xóa trống giá thì chưa vào đơn');
+    await open('Ngao trắng'); click(G()); click(Q()); keys('2'); key('Enter'); eq(dong(), [[2, 30000, null]], 'bấm vào ô giá mà không sửa: giữ giá chung');
+    w.sessionStorage.setItem('akpos_user', 'nv'); await open('Ngao trắng'); eq([!!G(), /Giá: 30\.000 \/ kg/.test($('.modal .mb').textContent)], [false, true], 'nhân viên chỉ xem giá'); ev('WGH.sua=true;WGH.price=1000'); keys('2'); key('Enter'); eq(dong(), [[2, 30000, null]], 'nhân viên không đổi được giá'); w.sessionStorage.setItem('akpos_user', 'chu');
+  }
 
   console.log('Đơn và dữ liệu hóa đơn');
   await money(); keys('357'); key('Enter'); ev("POS.method='cash';checkout(false)"); await wait(50); const inv = J('DB.invoices[DB.invoices.length-1]');
