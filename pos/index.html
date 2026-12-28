@@ -973,6 +973,9 @@ function posList() {
 }
 // Thứ tự nhóm trên màn hình bán hàng: tôm, cua ghẹ, ngao sò ốc, hàu, mực tuộc, cá tươi sống; các nhóm còn lại theo thứ tự trong danh sách hàng hóa, hàng chưa có nhóm xếp cuối.
 const CAT_FIRST = [/^tom\b/, /^(ghe|cua)\b/, /^(ngao|so|oc)\b/, /^hau\b/, /^(muc|tuoc|bach tuoc)\b/, /^ca tuoi\b/];
+// Hai nhóm xếp cố định theo ý chủ cửa hàng: cua thịt, cua gạch, ghẹ nhỡ, ghẹ xanh; hàu to, hàu đại dương. Món khác và nhóm khác xếp theo món bán chạy.
+const FIXED = { 1: [/^cua thit\b/, /^cua gach\b/, /^cua\b/, /^ghe nho\b/, /^ghe xanh\b/, /^ghe\b/], 3: [/^hau to\b/, /^hau (dai duong|nhap khau)\b/] };
+const itemRank = (cat, p) => { const f = FIXED[catRank(cat)] || [], n = norm(p.name).trim(), i = f.findIndex(r => r.test(n)); return i < 0 ? f.length : i; };
 const catRank = c => { const n = norm(c), i = CAT_FIRST.findIndex(r => r.test(n)); return i < 0 ? CAT_FIRST.length : i; };
 // Số đơn đã bán của từng món, để món bán chạy đứng đầu nhóm. Giữ nguyên trong lúc bán cho ô khỏi nhảy chỗ; chỉ đếm lại khi mở app hoặc khi số đơn lệch nhiều (vừa đồng bộ).
 const SOLD = { n: -99, m: {} };
@@ -987,7 +990,7 @@ function posGroups(list) {
   const m = new Map();
   list.forEach(p => { const c = p.cat || 'Khác'; if (!m.has(c)) m.set(c, []); m.get(c).push(p); });
   const g = [...m.entries()]; const k = g.findIndex(x => x[0] === 'Khác'); if (k >= 0 && !list.some(p => p.cat === 'Khác')) g.push(g.splice(k, 1)[0]);
-  const sold = soldCount(); g.forEach(x => x[1].sort((a, b) => (sold[b.id] || 0) - (sold[a.id] || 0)));
+  const sold = soldCount(); g.forEach(x => x[1].sort((a, b) => itemRank(x[0], a) - itemRank(x[0], b) || (sold[b.id] || 0) - (sold[a.id] || 0)));
   return g.sort((a, b) => catRank(a[0]) - catRank(b[0]));
 }
 // Giữ chuột kéo để cuộn khung hàng hóa 4 chiều như Excel (cảm ứng thì vuốt sẵn có).
