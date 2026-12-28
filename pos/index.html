@@ -80,23 +80,23 @@ table.t tr.click:hover td{background:#f5fafd}
 .pos-r{width:330px;flex-shrink:0;background:#fff;border-left:1px solid var(--line);display:flex;flex-direction:column}
 .pgrid{flex:1;overflow:auto;display:block;background:#fff;border:1px solid var(--line);border-radius:var(--r);overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
 .pgrid.drag{cursor:grabbing}.pgrid.drag .pcard{cursor:grabbing}
-/* mỗi nhóm hàng là một cột; nhóm nhỏ phía sau có thể đứng chung cột */
-.gwrap{display:flex;width:max-content;min-width:100%;min-height:100%;align-items:stretch}
-.gcol{flex:1 0 146px;width:146px;max-width:230px;border-right:1px solid var(--line)}
-.gcol:nth-child(even){background:#f8fafc}
-.grow{display:flex;flex-direction:column;gap:4px;padding:0 4px 5px}
-.pcard{cursor:pointer;user-select:none;background:#fff;border:1px solid var(--line);border-radius:var(--r);padding:3px 6px 3px 8px;text-align:left;display:block;height:auto;min-height:65px}
+/* mỗi nhóm hàng là một hàng ngang, tên nhóm bên trái; hết chỗ thì xuống dòng trong nhóm.
+   --o: chiều cao ô, tính để 6 nhóm đầu (tôm đến cá tươi sống) vừa đúng một màn hình */
+.pgrid{--o:clamp(92px,calc((100vh - 75px) / 6 - 17px),150px)}
+.grow{display:grid;grid-template-columns:82px 1fr;border-bottom:1px solid var(--line)}
+.grow:last-child{border-bottom:0}
+.gcards{display:grid;grid-template-columns:repeat(var(--c,8),minmax(0,1fr));gap:7px;padding:7px;min-width:0}
+.ghead{margin:0;padding:6px;font-size:17px;line-height:1.3;color:var(--pri-d);background:#e8f3f8;display:flex;align-items:center}
+.pcard{cursor:pointer;user-select:none;background:#fff;border:1px solid var(--line);border-radius:12px;padding:6px 7px 4px 8px;text-align:left;display:flex;flex-direction:column;justify-content:space-between;min-height:var(--o);box-shadow:0 1px 2px #0d3b5212}
 .pcard>*{display:block}
 .pcard .st{margin:2px 0 4px}
-.ghead{position:sticky;top:0;z-index:2;flex:none;margin:0 -4px;padding:7px 4px;font-size:14px;line-height:1.25;text-align:center;color:var(--pri-d);background:#e8f3f8;border-bottom:2px solid var(--pri);overflow-wrap:break-word}
 .pcard:hover{border-color:var(--pri);box-shadow:0 2px 8px #0b6e9920}
 .pcard:active{transform:scale(.98)}
-.pcard b{font-size:15px;line-height:1.25}
+.pcard b{font-size:18px;line-height:1.12;letter-spacing:-.2px}
 .pcode{display:inline-block;min-width:24px;padding:0 5px;margin-right:2px;border-radius:6px;background:var(--pri);color:#fff;font-size:12px;text-align:center;vertical-align:1px}
-.pcard .pr{flex:none;color:var(--pri);font-weight:700;font-size:16px;line-height:1.15}
-.pcard .pf{display:flex;align-items:center;justify-content:space-between;gap:2px;margin-top:1px}
-.pcard .pr span{display:block;font-size:12px;font-weight:400;line-height:1.15}
-.pic{flex:0 1 46px;min-width:0;width:46px;height:34.5px;display:block}
+.pcard .pr{color:var(--pri);font-weight:800;font-size:22px;line-height:1.15;letter-spacing:-.3px;white-space:nowrap}
+.pcard .pr span{font-size:14px;font-weight:400;letter-spacing:0}
+.pic{flex:1 1 0;width:100%;min-height:24px;max-height:64px}
 .pcard .st{font-size:12px;color:var(--mut)}
 .pcard .st.low{color:var(--bad)}
 .cart{flex:1;overflow:auto}
@@ -151,6 +151,14 @@ table.pl td,table.pl th{white-space:nowrap}
   body.navmini .sync{justify-content:center;padding:9px 0;font-size:0}
 }
 /* responsive */
+@media (max-width:1500px){
+  /* màn hẹp: mỗi nhóm một dòng, vuốt ngang để xem thêm */
+  .gwrap{width:max-content;min-width:100%}
+  .grow{grid-template-columns:82px auto}
+  .ghead{position:sticky;left:0;z-index:2;box-shadow:3px 0 6px #0001}
+  .gcards{display:flex;gap:6px;padding:6px}
+  .gcards .pcard{flex:none;width:152px}
+}
 @media (max-width:1000px){
   :root{--nav-w:64px}
   nav#nav .brand{font-size:0;padding:14px 0;text-align:center}
@@ -175,10 +183,10 @@ table.pl td,table.pl th{white-space:nowrap}
   .pos-r.open{transform:none}
   .cart-toggle{display:flex;position:fixed;left:12px;right:12px;bottom:calc(68px + env(safe-area-inset-bottom));z-index:15;justify-content:space-between;align-items:center;padding:13px 16px;border-radius:12px;border:0;background:var(--pri);color:#fff;font-weight:600;font-size:16px;box-shadow:0 4px 14px #0b6e9950}
   .pgrid{margin-bottom:62px}
-  .gcol{flex-basis:122px;width:122px}
-  .pcard{padding:4px 5px 4px 7px;min-height:60px}.pic{flex-basis:40px;height:30px}
-  .pcard b{font-size:14px}.pcard .pr{font-size:15px}
-  .ghead{font-size:13px}
+  .ghead{font-size:13px;padding:5px}
+  .gwrap .grow{grid-template-columns:70px auto}
+  .gwrap .pcard{width:128px;min-height:96px}
+  .pcard b{font-size:16px}.pcard .pr{font-size:18px}
   .hide-m{display:none}
   .m-only{display:block}
   .pos-r.open~.cart-toggle{display:none}
@@ -967,7 +975,7 @@ function posList() {
 // Thứ tự nhóm trên màn hình bán hàng: tôm, cua ghẹ, ngao sò ốc, hàu, mực tuộc, cá tươi sống; các nhóm còn lại theo thứ tự trong danh sách hàng hóa, hàng chưa có nhóm xếp cuối.
 const CAT_FIRST = [/^tom\b/, /^(ghe|cua)\b/, /^(ngao|so|oc)\b/, /^hau\b/, /^(muc|tuoc|bach tuoc)\b/, /^ca tuoi\b/];
 const catRank = c => { const n = norm(c), i = CAT_FIRST.findIndex(r => r.test(n)); return i < 0 ? CAT_FIRST.length : i; };
-// Số đơn đã bán của từng món, để món bán chạy đứng đầu cột. Giữ nguyên trong lúc bán cho ô khỏi nhảy chỗ; chỉ đếm lại khi mở app hoặc khi số đơn lệch nhiều (vừa đồng bộ).
+// Số đơn đã bán của từng món, để món bán chạy đứng đầu nhóm. Giữ nguyên trong lúc bán cho ô khỏi nhảy chỗ; chỉ đếm lại khi mở app hoặc khi số đơn lệch nhiều (vừa đồng bộ).
 const SOLD = { n: -99, m: {} };
 function soldCount() {
   if (Math.abs(DB.invoices.length - SOLD.n) >= 50) {
@@ -982,17 +990,6 @@ function posGroups(list) {
   const g = [...m.entries()]; const k = g.findIndex(x => x[0] === 'Khác'); if (k >= 0 && !list.some(p => p.cat === 'Khác')) g.push(g.splice(k, 1)[0]);
   const sold = soldCount(); g.forEach(x => x[1].sort((a, b) => (sold[b.id] || 0) - (sold[a.id] || 0)));
   return g.sort((a, b) => catRank(a[0]) - catRank(b[0]));
-}
-// Chia nhóm vào các cột: 6 nhóm chính mỗi nhóm một cột; các nhóm sau ngắn thì đứng chung cột, để cả bảng vừa một màn hình.
-function posCols(groups) {
-  const max = Math.max(0, ...groups.map(g => g[1].length)) + 2, cols = [];
-  let room = 0; // số dòng còn trống ở cột cuối (tên nhóm cũng tính một dòng)
-  for (const g of groups) {
-    const n = g[1].length + 1, tail = catRank(g[0]) === CAT_FIRST.length;
-    if (tail && n <= room) { cols[cols.length - 1].push(g); room -= n; }
-    else { cols.push([g]); room = tail ? max - n : 0; }
-  }
-  return cols;
 }
 // Giữ chuột kéo để cuộn khung hàng hóa 4 chiều như Excel (cảm ứng thì vuốt sẵn có).
 const GDRAG = { st: null, moved: false, box: null };
@@ -1084,10 +1081,12 @@ const PIC = (() => {
 })();
 function drawGrid() {
   const list = posList(); const groups = posGroups(list);
+  // số ô một hàng: đủ cho nhóm chính đông món nhất, để 6 nhóm đầu mỗi nhóm đúng một hàng
+  const cot = Math.min(9, Math.max(8, ...posGroups(DB.products.filter(p => p.active !== false)).filter(g => catRank(g[0]) < CAT_FIRST.length).map(g => g[1].length)));
   const card = p => `<div class="pcard" role="button" tabindex="0" onclick="addToCart('${p.id}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click()}">
     <b>${/^\d+$/.test(p.code) ? `<span class="pcode">${esc(p.code)}</span> ` : ''}${esc(p.name)}</b>
-    <span class="pf"><span class="pr">${money(p.price)}<span class="mut">/${esc(p.unit)}</span></span>${PIC(p)}</span></div>`;
-  $('#pgrid').innerHTML = list.length ? '<div class="gwrap">' + posCols(groups).map(col => `<div class="gcol">${col.map(([c, items]) => `<div class="grow"><h3 class="ghead" title="${esc(c)}">${esc(c)}</h3>${items.map(card).join('')}</div>`).join('')}</div>`).join('') + '</div>'
+    ${PIC(p)}<span class="pr">${money(p.price)}<span class="mut">/${esc(p.unit)}</span></span></div>`;
+  $('#pgrid').innerHTML = list.length ? `<div class="gwrap" style="--c:${cot}">` + groups.map(([c, items]) => `<div class="grow"><h3 class="ghead">${esc(c)}</h3><div class="gcards">${items.map(card).join('')}</div></div>`).join('') + '</div>'
     : `<div class="empty">Không tìm thấy hàng hóa.<br><br>${isOwner() ? '' : '<!--'}<button class="btn pri" onclick="editProduct(null,${esc(JSON.stringify(POS.q))})">+ Thêm hàng “${esc(POS.q)}”</button>${isOwner() ? '' : '-->'}</div>`;
 }
 function posSearchKey(e) {
