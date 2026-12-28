@@ -81,22 +81,21 @@ table.t tr.click:hover td{background:#f5fafd}
 .pgrid{flex:1;overflow:auto;display:block;background:#fff;border:1px solid var(--line);border-radius:var(--r);overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
 .pgrid.drag{cursor:grabbing}.pgrid.drag .pcard{cursor:grabbing}
 /* mỗi nhóm hàng là một hàng ngang, tên nhóm bên trái; hết chỗ thì xuống dòng trong nhóm.
-   --o: chiều cao ô, tính để 6 nhóm đầu (tôm đến cá tươi sống) vừa đúng một màn hình */
-.pgrid{--o:clamp(92px,calc((100vh - 75px) / 6 - 17px),150px)}
+   --o: chiều cao ô, tính để 7 nhóm đầu (tôm đến cá cấp đông) vừa đúng một màn hình */
+.pgrid{--o:clamp(76px,calc((100vh - 75px) / 7 - 15px),110px)}
 .grow{display:grid;grid-template-columns:82px 1fr;border-bottom:1px solid var(--line)}
 .grow:last-child{border-bottom:0}
-.gcards{display:grid;grid-template-columns:repeat(var(--c,8),minmax(0,1fr));gap:7px;padding:7px;min-width:0}
+.gcards{display:grid;grid-template-columns:repeat(var(--c,8),minmax(0,142px));gap:7px;padding:7px;min-width:0}
 .ghead{margin:0;padding:6px;font-size:17px;line-height:1.3;color:var(--pri-d);background:#e8f3f8;display:flex;align-items:center}
 .pcard{cursor:pointer;user-select:none;background:#fff;border:1px solid var(--line);border-radius:12px;padding:6px 7px 4px 8px;text-align:left;display:flex;flex-direction:column;justify-content:space-between;min-height:var(--o);box-shadow:0 1px 2px #0d3b5212}
 .pcard>*{display:block}
 .pcard .st{margin:2px 0 4px}
 .pcard:hover{border-color:var(--pri);box-shadow:0 2px 8px #0b6e9920}
 .pcard:active{transform:scale(.98)}
-.pcard b{font-size:18px;line-height:1.12;letter-spacing:-.2px}
+.pcard b{font-size:22px;line-height:1.14;letter-spacing:-.3px}
 .pcode{display:inline-block;min-width:24px;padding:0 5px;margin-right:2px;border-radius:6px;background:var(--pri);color:#fff;font-size:12px;text-align:center;vertical-align:1px}
-.pcard .pr{color:var(--pri);font-weight:800;font-size:22px;line-height:1.15;letter-spacing:-.3px;white-space:nowrap}
-.pcard .pr span{font-size:14px;font-weight:400;letter-spacing:0}
-.pic{flex:1 1 0;width:100%;min-height:24px;max-height:64px}
+.pcard .pr{color:var(--mut);font-size:15px;line-height:1.2;white-space:nowrap}
+.pcard .pr span{font-size:13px}
 .pcard .st{font-size:12px;color:var(--mut)}
 .pcard .st.low{color:var(--bad)}
 .cart{flex:1;overflow:auto}
@@ -157,7 +156,7 @@ table.pl td,table.pl th{white-space:nowrap}
   .grow{grid-template-columns:82px auto}
   .ghead{position:sticky;left:0;z-index:2;box-shadow:3px 0 6px #0001}
   .gcards{display:flex;gap:6px;padding:6px}
-  .gcards .pcard{flex:none;width:152px}
+  .gcards .pcard{flex:none;width:142px}
 }
 @media (max-width:1000px){
   :root{--nav-w:64px}
@@ -185,8 +184,8 @@ table.pl td,table.pl th{white-space:nowrap}
   .pgrid{margin-bottom:62px}
   .ghead{font-size:13px;padding:5px}
   .gwrap .grow{grid-template-columns:70px auto}
-  .gwrap .pcard{width:128px;min-height:96px}
-  .pcard b{font-size:16px}.pcard .pr{font-size:18px}
+  .gwrap .pcard{width:124px;min-height:72px}
+  .pcard b{font-size:18px}.pcard .pr{font-size:14px}
   .hide-m{display:none}
   .m-only{display:block}
   .pos-r.open~.cart-toggle{display:none}
@@ -1008,84 +1007,13 @@ function gridDrag(box) {
   });
   box.addEventListener('click', e => { if (GDRAG.moved) { e.stopPropagation(); e.preventDefault(); GDRAG.moved = false; } }, true);
 }
-// Hình vẽ từng món trên màn hình bán hàng (tự vẽ bằng SVG, chạy cả khi mất mạng). Chọn hình theo tên món, món lạ thì theo nhóm hàng.
-const PIC = (() => {
-  const P = (d, f, s, w) => `<path d="${d}" fill="${f || 'none'}"${s ? ` stroke="${s}" stroke-width="${w || 1.4}" stroke-linecap="round" stroke-linejoin="round"` : ''}/>`;
-  const C = (x, y, r, f, s) => `<circle cx="${x}" cy="${y}" r="${r}" fill="${f}"${s ? ` stroke="${s}" stroke-width="1.2"` : ''}/>`;
-  const E = (x, y, a, b, f, s, t) => `<ellipse cx="${x}" cy="${y}" rx="${a}" ry="${b}" fill="${f}"${s ? ` stroke="${s}" stroke-width="1.4"` : ''}${t ? ` transform="rotate(${t} ${x} ${y})"` : ''}/>`;
-  const eye = (x, y, r = 1.5) => C(x, y, r, '#1b2430') + C(x + .5, y - .5, r * .35, '#fff');
-  const tuyet = (x, y) => C(x, y, 6, '#e3f3ff', '#4a9fdc') + P(`M${x - 3.6} ${y}h7.2M${x - 1.8} ${y - 3.1}l3.6 6.2M${x + 1.8} ${y - 3.1}l-3.6 6.2`, '', '#2a7fc0', 1.2);
-  const tom = (f, d, o = {}) => P('M9 11C3 7 2 4 1 2M10 10C7 5 7 3 8 1', '', d, 1) + (o.cang ? P('M12 17C6 20 5 24 9 28M9 28l-4 3M9 28l1 5', '', o.cang, 2.4) : '') +
-    P('M15 19l-2 6M19 20l-1 6M23 20l0 6', '', d, 1.2) + P('M30 29l-9 0 2 3.5 4-.5-1 3.5 7-3z', o.duoi || f, d, 1.2) +
-    P('M5 13C13 3 32 1 40 12 46 22 40 32 30 32 34 27 33 21 27 19 20 17 12 20 5 13Z', f, d) + P('M20 6C22 10 22 14 20 18M27 5.500C30 10 30 14 27 19M34 7.500C34 13 33 17 31 21M40 13C38 17 36 20 33 24M41.500 22C39 24 37 26 33 27', '', o.soc || d, o.soc ? 2.6 : 1) + eye(12, 12.5);
-  const cua = (f, d, o = {}) => { const k = o.k || d;
-    return P('M12 20L4 18 2 22M12 23L4 24 3 29M14 26L8 30 9 34M36 20L44 18 46 22M36 23L44 24 45 29M34 26L40 30 39 34', '', k, 2) + P('M14 16C8 15 6 12 8 9M34 16C40 15 42 12 40 9', '', k, 3) +
-      P('M8 11C2 8 4 1 10 1 8 4 9 5 12 4 14 8 12 11 8 11ZM40 11C46 8 44 1 38 1 40 4 39 5 36 4 34 8 36 11 40 11Z', o.cang || f, d) +
-      (o.ghe ? P('M3 19L13 15C17 11 31 11 35 15L45 19C39 21 37 28 30 31 26 32 22 32 18 31 11 28 9 21 3 19Z', f, d) : E(24, 21, 13.500, 10, f, d)) +
-      (o.gach ? P('M15 22C16 16 32 16 33 22 30 29 18 29 15 22Z', '#ff8a1e', '#d95f00', 1) : '') + (o.dom ? [[17, 20], [22, 24], [27, 19], [31, 23], [24, 28], [20, 16.5], [29, 27]].map(a => C(a[0], a[1], 1.1, o.dom)).join('') : P('M18 24C21 26 27 26 30 24', '', d, 1)) + C(20, 12, 2.2, '#fff', d) + C(28, 12, 2.2, '#fff', d) + C(20, 12, 1, '#1b2430') + C(28, 12, 1, '#1b2430'); };
-  const ngao = (f, d, them = '') => P('M24 5C34 5 45 14 44 23 43 31 33 33 24 33 15 33 5 31 4 23 3 14 14 5 24 5Z', f, d) + them + P('M20 5.500C22 3 26 3 28 5.500', d, d, 1.6);
-  const van = d => P('M10 27C14 19 34 19 38 27M8 21C14 12 34 12 40 21M14 13C19 9 29 9 34 13', '', d, 1.1);
-  const so = (f, d, m) => P('M24 3C35 4 46 16 44 24 42 31 34 33 24 33 14 33 6 31 4 24 2 16 13 4 24 3Z', f, d) + P('M24 5V32M20 6L13 32M28 6L35 32M17 8L7 27M31 8L41 27', '', m || d, 1.8);
-  const hau = (x = 0) => P('M6 21C3 11 14 3 25 4 37 4 46 11 43 21 41 30 32 34 23 33 14 34 8 30 6 21Z', '#8b8f8d', '#4d5453') + P('M10 21C9 13 17 8 25 8 34 8 41 13 39 20 37 27 31 30 23 29 16 30 11 27 10 21Z', '#f4f1e8', '#c9c6ba', 1) + P('M15 21C15 15 21 12 27 13 33 13 36 17 34 21 32 26 27 26 23 25 19 27 15 25 15 21Z', '#d9cdb0', '#8a7d5e', 1.2) + P('M20 20C23 17 28 17 31 20', '', '#6e6450', 1.6) + (x ? P('M34 24A8 8 0 0 1 48 31L37 35Z', '#ffe14a', '#d2a400', 1.2) : '');
-  const muc = (f, d, o = {}) => P('M31 13C38 9 42 10 47 7M32 16C39 14 42 16 47 13M32 19C39 19 42 20 47 19M32 22C38 24 42 24 47 26M31 24C36 28 40 29 45 32', '', d, 2) + P('M10 12L3 4C1 13 1 23 3 32L10 24Z', f, d) + P('M3 18C8 10 18 9 28 11 33 12 35 15 35 18 35 21 33 24 28 25 18 27 8 26 3 18Z', f, d) +
-    (o.trung ? [[10, 18], [14, 16], [14, 20.5], [18, 18], [18.5, 14.4], [18.500, 22], [22.500, 16.5], [22.500, 20.5]].map(a => C(a[0], a[1], 2, '#ffc94d', '#d98e00')).join('') : '') + (o.dom ? [[9, 17], [12, 21], [15, 15], [17, 19], [20, 22], [22, 15], [24, 19]].map(a => C(a[0], a[1], 1.2, o.dom)).join('') : '') + eye(30, 18, 2);
-  const tuoc = (f, d) => P('M16 20C10 21 7 25 3 23M17 23C13 26 12 31 7 32M21 24C20 29 19 32 15 34M25 24C26 29 27 32 32 34M30 23C34 26 35 31 40 32M31 20C37 21 40 25 45 23', '', d, 5.4) + P('M16 20C10 21 7 25 3 23M17 23C13 26 12 31 7 32M21 24C20 29 19 32 15 34M25 24C26 29 27 32 32 34M30 23C34 26 35 31 40 32M31 20C37 21 40 25 45 23', '', f, 3) + P('M14 13C14 5 18 1 24 1 30 1 34 5 34 13 34 20 32 25 24 25 16 25 14 20 14 13Z', f, d) + eye(20, 15, 2) + eye(28, 15, 2);
-  const ca = (f, d, o = {}) => P('M35 18L46 8C44 14 44 22 46 29Z', o.vay || f, d) + P(o.cao ? 'M14 9C20 0 28 0 34 3L30 11ZM14 27C20 36 28 36 34 33L30 25Z' : 'M15 10C20 3 27 3 32 7L30 12ZM18 27L22 32 26 26Z', o.vay || f, d) + P(o.cao ? 'M2 18C8 7 24 3 37 18 24 33 8 29 2 18Z' : 'M2 19C8 9 25 6 38 18 25 30 8 28 2 19Z', f, d) +
-    (o.vay2 ? P('M16 14c2 1 2 3 0 4M21 13c2 1 2 3 0 4M26 14c2 1 2 3 0 4M18.500 19c2 1 2 3 0 4M23.500 19c2 1 2 3 0 4M29 17c2 1 2 3 0 4', '', d, 1) : '') + (o.dom ? [[16, 14], [21, 12], [27, 15], [18, 20], [24, 19], [30, 19], [21, 24]].map(a => C(a[0], a[1], 1.5, o.dom)).join('') : '') + (o.rau ? P('M4 21C2 25 2 28 0 30M6 22C6 26 7 29 6 32', '', d, 1.2) : '') + P('M13 12C15 16 15 21 13 25', '', d, 1.1) + eye(8.500, 16.5, 1.7);
-  const catam = () => P('M37 17L47 5 45 18 46 26Z', '#6b7787', '#364150') + P('M31 10l5-6 1 8zM28 24l3 5 3-6z', '#6b7787', '#364150', 1.1) + P('M0 21C8 12 24 10 40 16 40 19 38 20 34 22 22 27 10 26 0 21Z', '#7f8c9b', '#364150') + P('M4 21.500C14 24 26 23 37 18 28 27 12 27 4 21.500Z', '#eef1f4') + P('M13 13l2-3 2 2.300 2.500-3 2 2.600 2.500-2.800 2 2.800 2.500-2.300 1.500 3', '#cdd5dd', '#364150', 1.1) + P('M5 23l-1 4M8 24l-1 4', '', '#364150', 1.1) + eye(9, 18, 1.4);
-  const khuc = (f, d, v) => P('M5 18C5 8 14 3 24 3 34 3 43 8 43 18 43 28 36 33 30 33 29 28 27 26 24 26 21 26 19 28 18 33 12 33 5 28 5 18Z', f, d, 2.4) + C(24, 15, 3, '#fff', d) + P('M24 18V25M13 10C16 13 16 17 13 21M35 10C32 13 32 17 35 21', '', v, 1.5);
-  const cakho = (f, d) => P('M34 18L46 7 44 18 46 29Z', f, d) + P('M2 18C8 3 26 2 37 18 26 34 8 33 2 18Z', f, d) + P('M5 18H34M12 11l3 7-3 7M18 9l3 9-3 9M24 10l3 8-3 8', '', '#fff2d8', 1.5);
-  const muckho = () => P('M29 14C36 9 41 10 46 6M30 17C37 15 41 16 47 14M30 20C37 21 41 21 47 23M29 23C35 27 40 27 45 31', '', '#8d5a2b', 2) + P('M2 18L9 4C16 7 24 8 31 12V25C24 28 16 29 9 32Z', '#d69a5b', '#8d5a2b') + P('M8 12L26 16M7 18H28M8 24L26 21', '', '#b87a3e', 1.2);
-  const bat = (f, trong) => trong + P('M3 18H45C44 28 36 34 24 34 12 34 4 28 3 18Z', f || '#4aa3c7', '#1f6a88');
-  const con = (x, y, f, d, s = 1) => `<g transform="translate(${x} ${y}) scale(${s})">${P('M1 5C5-1 15-1 17 6 18 12 13 15 9 14 12 11 12 8 9 7 6 6 3 8 1 5Z', f, d, 1.3)}${P('M7 2C8 4 8 5 7 7M12 3C12 5 12 7 11 8', '', d, 1)}</g>`;
-  const nontom = (f, d) => con(1, 3, f, d, 1.2) + con(24, 1, f, d, 1.2) + con(12, 17, f, d, 1.2);
-  const vien = m => m.map((f, i) => { const [x, y] = [[12, 12], [26, 9], [38, 15], [18, 25], [32, 26]][i]; return C(x, y, 7.6, f[0], f[1]) + P(`M${x - 4} ${y - 2}C${x - 3} ${y - 5} ${x} ${y - 5} ${x + 1} ${y - 5}`, '', '#fff', 1.4); }).join('');
-  const chai = (f, d, nap) => P('M20 1H28V6H20Z', nap, d) + P('M20 6H28V10C33 12 34 14 34 18V34H14V18C14 14 15 12 20 10Z', f, d) + P('M14 19H34V29H14Z', '#fff6dc', d, 1.1) + P('M18 24C21 20 26 21 28 24 26 27 21 28 18 24ZM28 24L31 21.500V26.500Z', d);
-  const lo = (f, d, nhan) => P('M13 2H35V8H13Z', '#e9edf1', '#6b7785') + P('M12 8H36C39 11 39 13 39 16V29C39 33 37 34 34 34H14C11 34 9 33 9 29V16C9 13 9 11 12 8Z', f, d) + P('M9 16H39V28H9Z', '#fffdf5', d, 1) + nhan;
-  const chaV = (f, d, s) => E(17, 20, 14, 11, f, d) + E(32, 17, 13, 11, f, d) + [[12, 17], [18, 24], [30, 12], [36, 19], [29, 21], [21, 16]].map(a => E(a[0], a[1], 2.2, 1.3, s)).join('');
-  const H = {
-    tomhum: () => P('M17 14C9 9 5 5 1 4M17 22C9 27 5 31 1 32', '', '#8f1d12', 1) + P('M17 13L12 9M17 23L12 27', '', '#8f1d12', 3) + P('M13 11C5 13 2 9 4 4 6 7 8 7 9 5 13 5 15 8 13 11ZM13 25C5 23 2 27 4 32 6 29 8 29 9 31 13 31 15 28 13 25Z', '#e2492f', '#8f1d12') + P('M20 12l-2-6M24 12l0-6M28 12l2-5M20 24l-2 6M24 24l0 6M28 24l2 5', '', '#8f1d12', 1.4) + P('M38 18L46 8 45 18 46 28Z', '#e2492f', '#8f1d12') + P('M11 18C14 10 28 10 40 15V21C28 26 14 26 11 18Z', '#e2492f', '#8f1d12') + P('M24 12C26 16 26 20 24 24M29 13C31 16 31 20 29 23M34 14C35 17 35 19 34 22', '', '#8f1d12', 1.2) + eye(15, 15.5) + eye(15, 20.5),
-    tomcang: () => tom('#6fb6c9', '#1f5f78', { cang: '#1c62b0' }), tomsu: () => tom('#6d7466', '#2f352d', { soc: '#3b4038', duoi: '#c0533a' }), tomthe: () => tom('#ffc2a3', '#cf6a43', { duoi: '#f07c55' }), tombop: () => tom('#d98a5b', '#8a4a26'),
-    bebe: () => P('M7 13C4 9 3 6 0 5M7 21C4 25 3 29 0 30', '', '#7c6a3c', 1.1) + P('M14 23l-2 7M18 24l-1 7M23 24l0 7M28 24l1 7M33 23l2 6', '', '#7c6a3c', 1.4) + P('M38 11L47 7V28L38 24Z', '#d9b65f', '#7c6a3c') + C(43, 14, 1.8, '#5b3b8c') + C(43, 21, 1.8, '#5b3b8c') + P('M4 17C5 10 12 10 39 10 41 13 41 22 39 25 12 25 5 24 4 17Z', '#e3cf9a', '#7c6a3c') + P('M14 10V25M19 10V25M24 10V25M29 10V25M34 10V25', '', '#7c6a3c', 1.3) + eye(8, 14.5) + eye(8, 20.5),
-    cuathit: () => cua('#6f8a4b', '#34441f', { cang: '#8aa65f' }), cuagach: () => cua('#8a9a55', '#454f22', { gach: 1 }), ghenho: () => cua('#7fb6d6', '#1f5b86', { ghe: 1, cang: '#4f8fc4' }), ghexanh: () => cua('#3f86c2', '#143f6b', { ghe: 1, cang: '#2f6fc0', dom: '#dff0fb', k: '#2f6fc0' }),
-    ngaohoa: () => ngao('#efd9ad', '#7a5427', P('M9 23l4-5 4 5 4-5 4 5 4-5 4 5 4-5 3 4M13 14l3-3 3 4 4-5 4 5 4-4 4 4M14 29l4-4 4 4 4-4 4 4 4-4', '', '#9b5f28', 1.7)), ngaotrang: () => ngao('#fbf9f1', '#8d8c80', van('#c9c6b6')), ngaomo: () => ngao('#e8c25a', '#80601a', van('#b98d2c')),
-    ngaohaicui: () => P('M35 16C40 11 43 11 47 8M36 21C41 20 44 21 47 20', '', '#8a5138', 6) + P('M35 16C40 11 43 11 47 8M36 21C41 20 44 21 47 20', '', '#f0a98a', 3.8) + `<g transform="translate(-1 0) scale(.87 1)">${ngao('#c9a77c', '#6a4a2a', van('#8f6b43'))}</g>`,
-    ochuong: () => P('M44 4C38 4 33 6 29 8 21 10 10 15 5 23 2 29 8 34 16 32 26 30 33 24 36 15 38 11 41 8 44 4Z', '#fbf1e0', '#8a5a34') + P('M34 7C37 9 38 11 36.500 14M28 9C32 12 34 17 32 22', '', '#8a5a34', 1.3) + P('M7 25C10 19 17 18 20 22 21 27 14 31 9 30 7 29 6 27 7 25Z', '#f2b98d', '#8a5a34', 1.2) + [[33, 12], [27, 14], [24, 19], [29, 20], [19, 16], [25, 25]].map(a => E(a[0], a[1], 2, 1.5, '#b5612c')).join(''),
-    sosan: () => so('#d8b183', '#6e4a28'), sohuyet: () => so('#8d5a4a', '#3f1f19', '#5c3028') + P('M8 27C16 32 32 32 40 27 36 33 30 33.500 24 33.500 18 33.500 12 33 8 27Z', '#d2322d', '#7d1512', 1), sogao: () => `<g transform="translate(0 8) scale(.52)">${so('#f3e7cd', '#8a7350')}</g><g transform="translate(23 8) scale(.52)">${so('#f3e7cd', '#8a7350')}</g><g transform="translate(11 -1) scale(.52)">${so('#fff6e2', '#8a7350')}</g>`,
-    hauto: () => hau(), haudd: () => hau(1), ruothau: () => bat('', [[13, 14], [24, 11], [35, 14], [19, 17], [30, 17]].map(a => E(a[0], a[1], 7, 4.6, '#e6dcc2', '#8a7d5e') + P(`M${a[0] - 4} ${a[1] + 1}C${a[0] - 2} ${a[1] - 2} ${a[0] + 2} ${a[1] - 2} ${a[0] + 4} ${a[1] + 1}`, '', '#6e6450', 1.3)).join('')),
-    mucnho: () => `<g transform="translate(5 4) scale(.8)">${muc('#f3dfe4', '#a05c78')}</g>`, mucto: () => muc('#f0c9d3', '#9a4a68'), mucnhay: () => muc('#d9b8e8', '#6d3b8c', { dom: '#7a3fa0' }), muctrung: () => muc('#f7e6ea', '#a05c78', { trung: 1 }), muctrungnhay: () => muc('#dcc3ea', '#6d3b8c', { trung: 1 }),
-    muchap: () => E(24, 23, 22, 11, '#fff', '#8fa3b3') + [[13, 20], [24, 16], [35, 20], [18, 26], [30, 26]].map(a => E(a[0], a[1], 5.6, 4.2, '#fbe3dc', '#c46a55') + E(a[0], a[1], 2.2, 1.500, '#fff', '#c46a55')).join('') + P('M16 8C14 5 18 4 16 1M24 7C22 4 26 3 24 0M32 8C30 5 34 4 32 1', '', '#9fb2c0', 1.5),
-    tuoc: () => tuoc('#e08a72', '#8f3b28'), tuocdong: () => tuoc('#c9a0b8', '#6f3f5e') + tuyet(41, 7),
-    catam, cachep: () => ca('#e8a83a', '#8a5410', { vay2: 1, vay: '#e0782a' }), calang: () => ca('#8d8f8a', '#3f423d', { rau: 1, vay: '#73756f' }), camu: () => ca('#a9774b', '#54331a', { dom: '#6d3f1d' }), cachim: () => ca('#cfd8e2', '#5a6b7d', { cao: 1 }), cahong: () => ca('#f58f86', '#a8332e', { cao: 1, vay2: 1 }), ca: () => ca('#7fb0cf', '#2b5876'),
-    canuc: () => cakho('#c99a62', '#6e4a22') + C(41, 5, 3.6, '#ffc62b', '#e09a00'), cathu: () => khuc('#f7b9ac', '#5f7890', '#d9786a'), cathunuong: () => khuc('#c97f3a', '#5a300f', '#7a4214') + P('M10 26L20 8M18 27L30 6M31 26L38 12', '', '#5a300f', 1.8), cabo: () => cakho('#dba65c', '#7c4e1c'),
-    bo: () => [[12, 11], [30, 10], [21, 24], [38, 25]].map(a => E(a[0], a[1], 9, 7.5, '#d8403c', '#8c1f1f') + P(`M${a[0] - 6} ${a[1]}C${a[0] - 4} ${a[1] - 5} ${a[0] + 4} ${a[1] - 5} ${a[0] + 5} ${a[1]} ${a[0] + 4} ${a[1] + 4} ${a[0] - 1} ${a[1] + 4} ${a[0] - 1} ${a[1]}`, '', '#ffe3dc', 1.8)).join(''),
-    dauhu: () => [[3, 13], [25, 13], [14, 1]].map(a => P(`M${a[0]} ${a[1] + 5}L${a[0] + 5} ${a[1]}H${a[0] + 20}V${a[1] + 14}L${a[0] + 15} ${a[1] + 19}H${a[0]}Z`, '#ffe7a6', '#c98a1c') + P(`M${a[0]} ${a[1] + 5}H${a[0] + 15}V${a[1] + 19}M${a[0] + 15} ${a[1] + 5}L${a[0] + 20} ${a[1]}`, '', '#c98a1c', 1.2) + C(a[0] + 7.500, a[1] + 12, 2.8, '#ffb52e')).join(''),
-    vien: () => vien([['#f6e3c3', '#b98b4a'], ['#ffb99a', '#cf6a43'], ['#a56a45', '#5f3417'], ['#ffb99a', '#cf6a43'], ['#f6e3c3', '#b98b4a']]), vientc: () => vien([['#ffd45e', '#c98a00'], ['#8fcf7a', '#3c7d2b'], ['#ffb0b8', '#cc5563'], ['#fff', '#8fa3b3'], ['#f08a4b', '#a84c14']]),
-    lau: () => P('M16 9C14 6 18 4 16 1M24 9C22 6 26 4 24 1M32 9C30 6 34 4 32 1', '', '#9fb2c0', 1.6) + P('M1 17H47V21H43M1 17V21H5', '', '#5d6875', 2.4) + P('M5 15H43V24C43 31 36 34 24 34 12 34 5 31 5 24Z', '#aab5c0', '#5d6875') + E(24, 15, 19, 5, '#e8452c', '#5d6875') + C(17, 15, 2, '#ffd45e') + C(27, 14, 1.8, '#5da846') + C(33, 16, 1.800, '#ffd45e'),
-    chamuc: () => chaV('#e9a23b', '#96590f', '#fbe3b0'), chaca: () => chaV('#f0cf94', '#a87a35', '#c9954a'), thitghe: () => bat('#e2574c', [[12, 13], [20, 9], [29, 9], [37, 13], [24, 15]].map(a => E(a[0], a[1], 6.500, 4.6, '#fff4ec', '#e58a6b') + P(`M${a[0] - 3} ${a[1]}h6`, '', '#f07c55', 1.6)).join('')),
-    nontomkho: () => nontom('#f08a3c', '#a34a12'), nonbe: () => nontom('#f1dfb4', '#94743a'), nontomtuoi: () => nontom('#ffc9c0', '#d6675c'), muckho,
-    mamdb: () => chai('#a63d12', '#54200a', '#d9a520'), mam: () => chai('#d8822c', '#7a4310', '#c8372d'), mutat: () => lo('#8fc24a', '#4d7a1c', P('M24 25C19 23 18 19 24 18 30 19 29 23 24 25Z', '#6aa32c')), trungmuoi: () => lo('#ffb526', '#b57300', E(24, 22, 5.500, 4.2, '#fff', '#c9a24a') + C(24, 22, 2.4, '#ff9d1e')), phomai: () => lo('#ffd978', '#c08f1c', P('M16 25L30 18 32 25Z', '#ffc62b', '#b57300', 1.1) + C(26, 23, 1.2, '#b57300')), me: () => lo('#8a4a22', '#4a230b', P('M15 22C17 18 20 23 23 20 26 17 29 23 33 20 34 24 30 26 27 24 24 26 20 27 17 25Z', '#a8683a', '#4a230b', 1)),
-    kho: () => lo('#d9a566', '#7c4e1c', ''), dong: () => ca('#a9c9de', '#35637f') + tuyet(41, 7),
-  };
-  const TEN = [[/^non tom/, 'nontomkho'], [/^tom non/, 'nontomtuoi'], [/^non be/, 'nonbe'], [/^thit (ghe|cua)/, 'thitghe'], [/^cha muc/, 'chamuc'], [/^cha\b/, 'chaca'], [/nuoc mam.*dac biet/, 'mamdb'], [/nuoc mam/, 'mam'], [/mu tat/, 'mutat'], [/trung muoi/, 'trungmuoi'], [/^sot.*pho mai/, 'phomai'], [/^sot me/, 'me'],
-    [/thap cam/, 'vientc'], [/^vien/, 'vien'], [/^dau (hu|phu)/, 'dauhu'], [/nuoc lau|^lau\b/, 'lau'], [/^bo\b/, 'bo'], [/^tom hum/, 'tomhum'], [/^tom cang/, 'tomcang'], [/^tom su/, 'tomsu'], [/^tom the/, 'tomthe'], [/^tom\b/, 'tombop'], [/^be be/, 'bebe'], [/^cua.*gach/, 'cuagach'], [/^cua/, 'cuathit'], [/^ghe xanh/, 'ghexanh'], [/^ghe/, 'ghenho'],
-    [/^ngao hoa/, 'ngaohoa'], [/^ngao mo/, 'ngaomo'], [/^ngao (hai|2) cui/, 'ngaohaicui'], [/^ngao/, 'ngaotrang'], [/^oc\b/, 'ochuong'], [/^so huyet/, 'sohuyet'], [/^so gao/, 'sogao'], [/^so\b/, 'sosan'], [/^ruot hau/, 'ruothau'], [/^hau (dai duong|nhap khau)/, 'haudd'], [/^hau/, 'hauto'], [/^muc kho/, 'muckho'], [/^muc hap/, 'muchap'], [/^muc trung nhay/, 'muctrungnhay'], [/^muc trung/, 'muctrung'], [/^muc nhay/, 'mucnhay'], [/^muc.*nho/, 'mucnho'], [/^muc/, 'mucto'], [/^(bach )?tuoc.*cap/, 'tuocdong'], [/^(bach )?tuoc/, 'tuoc'],
-    [/^ca tam/, 'catam'], [/^ca chep/, 'cachep'], [/^ca lang/, 'calang'], [/^ca mu/, 'camu'], [/^ca chim/, 'cachim'], [/^ca dieu hong/, 'cahong'], [/^ca nuc/, 'canuc'], [/^ca thu nuong/, 'cathunuong'], [/^ca thu/, 'cathu'], [/^ca bo/, 'cabo'], [/^ca\b/, 'ca']];
-  const NHOM = [[/^non/, 'nontomkho'], [/dong/, 'dong'], [/^ca tuoi/, 'ca'], [/^tom/, 'tombop'], [/^(ghe|cua)/, 'ghenho'], [/^(ngao|so|oc)/, 'ngaotrang'], [/^hau/, 'hauto'], [/^(muc|tuoc)/, 'mucto'], [/cha/, 'chaca'], [/lau/, 'lau'], [/kho/, 'kho']];
-  const nho = {};
-  return p => {
-    const k = p.name + '|' + (p.cat || ''); if (k in nho) return nho[k];
-    const n = norm(p.name).trim(), c = norm(p.cat).trim(), h = (TEN.find(x => x[0].test(n)) || NHOM.find(x => x[0].test(c)) || [])[1];
-    return nho[k] = h ? `<svg class="pic" viewBox="0 0 48 36" aria-hidden="true">${H[h]()}</svg>` : '';
-  };
-})();
 function drawGrid() {
   const list = posList(); const groups = posGroups(list);
   // số ô một hàng: đủ cho nhóm chính đông món nhất, để 6 nhóm đầu mỗi nhóm đúng một hàng
   const cot = Math.min(9, Math.max(8, ...posGroups(DB.products.filter(p => p.active !== false)).filter(g => catRank(g[0]) < CAT_FIRST.length).map(g => g[1].length)));
   const card = p => `<div class="pcard" role="button" tabindex="0" onclick="addToCart('${p.id}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click()}">
     <b>${/^\d+$/.test(p.code) ? `<span class="pcode">${esc(p.code)}</span> ` : ''}${esc(p.name)}</b>
-    ${PIC(p)}<span class="pr">${money(p.price)}<span class="mut">/${esc(p.unit)}</span></span></div>`;
+    <span class="pr">${money(p.price)}<span class="mut">/${esc(p.unit)}</span></span></div>`;
   $('#pgrid').innerHTML = list.length ? `<div class="gwrap" style="--c:${cot}">` + groups.map(([c, items]) => `<div class="grow"><h3 class="ghead">${esc(c)}</h3><div class="gcards">${items.map(card).join('')}</div></div>`).join('') + '</div>'
     : `<div class="empty">Không tìm thấy hàng hóa.<br><br>${isOwner() ? '' : '<!--'}<button class="btn pri" onclick="editProduct(null,${esc(JSON.stringify(POS.q))})">+ Thêm hàng “${esc(POS.q)}”</button>${isOwner() ? '' : '-->'}</div>`;
 }
