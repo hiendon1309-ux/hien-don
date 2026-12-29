@@ -2516,7 +2516,7 @@ window.EI = EI;
 
 /* ============ MÀN HÌNH QR CHO KHÁCH (KiotViet KV99, cắm USB) ============
    Màn là một cổng COM (USB 0483:5740). Đã thử trên máy thật 29/12/2026: màn nhận thẳng một tấm ảnh thô
-   320x480, 2 byte mỗi điểm (RGB565), không cần lệnh gì khác, không trả lời, và giữ nguyên ảnh cho tới khi có ảnh mới.
+   320x480, 2 byte mỗi điểm (RGB565), hàng dưới cùng gửi trước, không cần lệnh gì khác, không trả lời, và giữ nguyên ảnh cho tới khi có ảnh mới.
    Chỉ vẽ trắng đen (FFFF / 0000) nên không phụ thuộc thứ tự byte màu.
    Mọi việc ở đây chạy ngầm: màn hỏng hay rút dây thì chỉ hiện nút nối lại, không được chặn bán hàng, in, gửi hóa đơn. */
 const QRMAN = (() => {
