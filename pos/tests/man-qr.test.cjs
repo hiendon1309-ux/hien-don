@@ -26,7 +26,11 @@ class Dev {
       close() { me.w = null; }, abort() { me.w = null; } });
   }
   async close() { this.isOpen = false; this.w = null; }
-  img(i = this.frames.length - 1) { const f = this.frames[i], d = new Uint8ClampedArray(320 * 480 * 4); for (let k = 0; k < 320 * 480; k++) { d[k * 4] = d[k * 4 + 1] = d[k * 4 + 2] = f[k * 2]; d[k * 4 + 3] = 255; } return d; }
+  img(i = this.frames.length - 1) { const f = this.frames[i], d = new Uint8ClampedArray(320 * 480 * 4); for (let k = 0; k < 320 * 480; k++) { const o = (479 - (k / 320 | 0)) * 320 + k % 320; d[k * 4] = d[k * 4 + 1] = d[k * 4 + 2] = f[o * 2]; d[k * 4 + 3] = 255; } return d; } // màn thật vẽ hàng dưới cùng trước
+  // Ô vuông định vị ở bốn góc của mã: đúng chiều thì có ở trên trái, trên phải, dưới trái (jsQR đọc được cả mã bị lật nên phải xem riêng).
+  corners() { const d = this.img(), k = (x, y) => !d[(y * 320 + x) * 4]; let x0 = 320, x1 = 0, y0 = 480, y1 = 0; for (let y = 52; y < 346; y++) for (let x = 0; x < 320; x++) if (k(x, y)) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+    let m = 0; while (k(x0 + m, y0)) m++; const at = (X, Y) => { for (let i = 0; i < m; i++) if (!k(X + i, Y) || !k(X + i, Y + m - 1) || !k(X, Y + i) || !k(X + m - 1, Y + i)) return 0; return 1; };
+    return [at(x0, y0), at(x1 - m + 1, y0), at(x0, y1 - m + 1), at(x1 - m + 1, y1 - m + 1)]; }
   read(i) { if (!this.frames.length) return 'chưa có ảnh'; const r = jsQR(this.img(i), 320, 480); return r ? r.data : ''; }
   save(name) { if (!OUT) return; const c = NC.createCanvas(320, 480), g = c.getContext('2d'); g.putImageData(new NC.ImageData(this.img(), 320, 480), 0, 0); fs.writeFileSync(path.join(OUT, name), c.toBuffer('image/png')); }
 }
@@ -58,6 +62,7 @@ async function page(mode, { paired = true, saved = true, settings = {} } = {}) {
       eq([g.calls.requestPort, g.calls.filters, g.dev.opts.baudRate, g.dev.read()], [1, [{ usbVendorId: 0x483, usbProductId: 0x5740 }], 921600, ''], 'chọn cổng, hiện màn chào'); ok(g.$('#qrman-box').textContent.includes('Đã nối'), 'báo Đã nối'); g.dev.save('chao.png');
       g.ev("location.hash='ban-hang'"); await wait(100); g.add('A', 2); await until(() => g.dev.frames.length === 2);
       eq(g.dev.read(), QRPay.initVietQR({ bankBin: '970432', bankNumber: ACC, amount: '300000', purpose: 'HAI SAN THU' }).build(), 'chuyển khoản: quét ra đúng 300.000'); g.dev.save('ma-300.png');
+      eq(g.dev.corners(), [1, 1, 1, 0], 'mã đúng chiều trên màn, không lộn đầu');
       g.ev("POS.method='cash';drawCart()"); await until(() => g.dev.frames.length === 3); eq(g.dev.read(), '', 'đổi sang tiền mặt: xóa mã');
       g.ev("POS.method='bank';drawCart()"); await until(() => g.dev.frames.length === 4); eq(amountOf(g.dev.read()), 300000, 'đổi lại chuyển khoản: hiện lại mã');
       g.ev('checkout(true)'); const im = g.$('#rc-qr'); if (im) im.dispatchEvent(new g.w.Event('load')); await until(() => g.dev.frames.length === 5); await wait(600); eq([g.dev.read(), g.J('DB.invoices.length'), g.calls.print], ['', 1, 1], 'chốt và in: đã in, màn xóa mã');

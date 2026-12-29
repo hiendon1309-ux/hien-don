@@ -2571,10 +2571,11 @@ const QRMAN = (() => {
       const img = await logoImg();
       if (img && img.width) { const k = Math.min(280 / img.width, 230 / img.height); g.drawImage(img, (W - img.width * k) / 2, 205 - img.height * k / 2, img.width * k, img.height * k); }
       else text(DB.settings.name || '', 205, 34, true);
-      text('Kính chào quý khách', 380, 27, true);
+      text('Cảm ơn quý khách', 380, 27, true);
     }
     const d = g.getImageData(0, 0, W, H).data, out = new Uint8Array(W * H * 2).fill(255);
-    for (let i = 0; i < W * H; i++) if (d[i * 4] + d[i * 4 + 1] + d[i * 4 + 2] < 400) out[i * 2] = out[i * 2 + 1] = 0;
+    // Màn vẽ từ hàng dưới cùng lên, nên gửi các hàng theo thứ tự ngược lại (trái phải giữ nguyên).
+    for (let i = 0; i < W * H; i++) if (d[i * 4] + d[i * 4 + 1] + d[i * 4 + 2] < 400) { const o = ((H - 1 - (i / W | 0)) * W + i % W) * 2; out[o] = out[o + 1] = 0; }
     return out;
   }
 
