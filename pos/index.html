@@ -2521,7 +2521,7 @@ window.EI = EI;
    Chỉ vẽ trắng đen (FFFF / 0000) nên không phụ thuộc thứ tự byte màu.
    Mọi việc ở đây chạy ngầm: màn hỏng hay rút dây thì chỉ hiện nút nối lại, không được chặn bán hàng, in, gửi hóa đơn. */
 const QRMAN = (() => {
-  const LS = 'akpos_manqr', W = 320, H = 480, USB = { usbVendorId: 0x0483, usbProductId: 0x5740 };
+  const LS = 'akpos_manqr', HOLD = 120000, W = 320, H = 480, USB = { usbVendorId: 0x0483, usbProductId: 0x5740 };
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const has = () => 'serial' in navigator, on = () => has() && STORE.getItem(LS) === '1';
   // Thư viện tạo mã QR: qrcode-generator 2.0.4, (c) Kazuhiko Arase, giấy phép MIT.
@@ -2581,7 +2581,7 @@ const QRMAN = (() => {
   }
 
   /* ---- Cổng COM ---- */
-  let port = null, open = false, busy = false, fails = 0, state = 'none', want = null, shown = '', timer = 0, over = null, hold = null, lastHold = '';
+  let port = null, open = false, busy = false, fails = 0, state = 'none', want = null, shown = '', timer = 0, over = null, hold = null, holdT = 0;
   // Nhật ký ngắn trong bộ nhớ (60 dòng) để dò lỗi: gõ QRMAN.log trong Console.
   const log = [], note = m => { log.push(new Date().toTimeString().slice(0, 8) + ' ' + Math.round(performance.now()) + ' ' + m); if (log.length > 60) log.shift(); };
   const short = f => f.qr ? 'mã ' + f.amount : 'logo';
@@ -2617,31 +2617,30 @@ const QRMAN = (() => {
     } catch (e) { console.warn('Màn QR:', e); note('lỗi ' + e.message); fails++; state = 'err'; await drop(); }
     busy = false; ui();
   }
-  // Đơn đang mở (rỗng = chưa có món), để biết khi nào người bán bắt đầu làm đơn khác.
+  // Đơn đang mở (rỗng = chưa có món), để biết khi nào người bán bấm món cho đơn khác.
   const sig = () => POS.cart.length ? [tabNo(POS.cur), POS.method, POS.paid, POS.discount, POS.discPct, JSON.stringify(POS.cart)].join('|') : '';
-  // Màn đang cần hiện gì: mã của đơn đang bán (chuyển khoản); vừa chốt đơn chuyển khoản thì giữ mã của đơn đó
-  // tới khi đơn khác có món hoặc thay đổi; còn lại là màn chào.
+  // Màn đang cần hiện gì: đang bấm món thì để logo (ý chủ shop 29/12: chỉ hiện mã khi bấm thanh toán); chốt đơn chuyển khoản
+  // thì hiện mã của đơn đó, về logo khi bấm món cho đơn sau (nghĩa là khách trước đã trả xong) hoặc sau 2 phút, cái nào đến trước.
+  // Nút QR trong đơn vẫn hiện mã khi cần cho khách trả trước.
   function target() {
     const s = DB.settings, idle = { key: 'chao|' + s.name + '|' + (s.logo || '').length, qr: '' };
     if ($('#lock')) { hold = null; return idle; }
-    const g = sig(); if (hold && g && g !== hold.sig) hold = null;
+    const g = sig(); if (hold && (performance.now() >= hold.end || (g && g !== hold.sig))) hold = null;
     if (over && !$('#modal-root').innerHTML) over = null; // khung mã QR trên máy đã đóng
     let a = 0, info = '';
     if (over) ({ amount: a, info } = over);
     else if (hold) ({ amount: a, info } = hold);
-    else if (POS.cart.length && POS.method === 'bank') { const t = cartTotals(); a = Math.min(t.paid, t.total); }
     const qr = qrText(a, info); return qr ? { key: qr + '|' + s.bankName, qr, amount: a } : idle;
   }
-  const held = () => !!lastHold && shown.startsWith(lastHold); // màn đang còn mã của đơn trước
-  function order(force, now) {
+  function order(force) {
     if (!on()) return; clearTimeout(timer);
     const go = () => { try { want = { ...target(), force }; pump(); } catch (e) { console.warn('Màn QR:', e); } };
-    try { timer = setTimeout(go, force || now || !target().qr ? 30 : !shown || shown.startsWith('chao|') || held() ? 100 : 500); } catch (e) { }
+    timer = setTimeout(go, 30);
   }
   function show(amount, info) { over = { amount, info }; order(!(hold && hold.amount === amount && hold.info === info)); }
   // Vừa chốt đơn: gửi mã ngay, trước khi hộp thoại in làm trang đứng lại.
   function sold(inv) {
-    try { hold = inv.method === 'bank' && inv.paid > 0 ? { amount: inv.paid, info: inv.code, sig: sig() } : null; lastHold = hold ? qrText(hold.amount, hold.info) : ''; order(false, true); } catch (e) { console.warn('Màn QR:', e); }
+    try { hold = inv.method === 'bank' && inv.paid > 0 ? { amount: inv.paid, info: inv.code, sig: sig(), end: performance.now() + HOLD } : null; clearTimeout(holdT); if (hold) holdT = setTimeout(order, HOLD + 50); order(); } catch (e) { console.warn('Màn QR:', e); }
   }
   function unshow() { if (over) { over = null; order(); } }
 
@@ -2659,7 +2658,7 @@ const QRMAN = (() => {
   const MSG = { on: 'Đã nối', wait: 'Đang nối…', none: 'Chưa thấy màn, kiểm tra dây USB', held: 'Không mở được cổng: đóng cửa sổ khác đang dùng màn, hoặc rút dây cắm lại', err: 'Gửi ảnh bị lỗi, rút dây cắm lại rồi bấm nối' };
   const badge = () => on() && state !== 'on' && state !== 'wait' ? `<button class="btn sm" style="width:100%" title="${MSG[state]}" onclick="QRMAN.connect()">Màn QR mất nối, bấm để nối lại</button>` : '';
   const box = () => !has() ? '<p class="small mut">Chỉ nối được bằng Chrome trên máy tính.</p>' :
-    `<p class="small mut">Cắm dây USB của màn vào máy này rồi bấm nối. Khi đơn chọn Chuyển khoản, màn tự hiện mã đúng số tiền; chốt đơn xong mã vẫn nằm lại tới khi làm đơn mới. Cài riêng cho từng máy.</p>
+    `<p class="small mut">Cắm dây USB của màn vào máy này rồi bấm nối. Bấm thanh toán đơn chuyển khoản thì màn hiện mã đúng số tiền, rồi về logo khi bấm món cho đơn sau hoặc sau 2 phút. Cài riêng cho từng máy.</p>
     ${on() ? `<p><b style="color:var(--${state === 'on' ? 'ok' : 'bad'})">${MSG[state]}</b></p>` : ''}${on() && !(bin(DB.settings.bankBin) && DB.settings.bankAcc) ? '<p style="color:var(--bad)">Chưa có số tài khoản, hoặc mã ngân hàng ở trên chưa đúng.</p>' : ''}
     <div class="row"><button class="btn ${on() && state === 'on' ? '' : 'pri'}" onclick="QRMAN.connect()">${on() ? 'Nối lại màn QR' : 'Nối màn QR'}</button>${on() ? `<button class="btn" onclick="showQR(10000,'THU QR')">Thử hiện mã 10.000 đ</button><button class="btn" onclick="QRMAN.off()">Ngắt</button>` : ''}</div>`;
   function ui() { const a = $('#qrman-b'), b = $('#qrman-box'); if (a) a.innerHTML = badge(); if (b) b.innerHTML = box(); }

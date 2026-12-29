@@ -36,10 +36,10 @@ class Dev {
 }
 const amountOf = q => { const m = /5303704(54)(\d\d)(\d+)5802VN/.exec(q); return m ? +m[3].slice(0, +m[2]) : q; };
 
-async function page(mode, { paired = true, saved = true, settings = {} } = {}) {
+async function page(mode, { paired = true, saved = true, settings = {}, giu } = {}) {
   const dev = new Dev(mode), L = {}, calls = { getPorts: 0, requestPort: 0, print: 0 }, errs = [], vc = new VirtualConsole(); vc.on('jsdomError', e => { if (!/Not implemented/.test(e.message)) errs.push(e.message); });
   const st = { present: paired };
-  const w = new JSDOM(HTML, { runScripts: 'dangerously', url: 'http://localhost/index.html#ban-hang', pretendToBeVisual: true, virtualConsole: vc, beforeParse(w) {
+  const w = new JSDOM(giu ? HTML.replace('HOLD = 120000', 'HOLD = ' + giu) : HTML, { runScripts: 'dangerously', url: 'http://localhost/index.html#ban-hang', pretendToBeVisual: true, virtualConsole: vc, beforeParse(w) {
     w.localStorage.setItem('akpos_v1', JSON.stringify({ ...FX, settings: { ...FX.settings, ...settings } })); w.sessionStorage.setItem('akpos_user', 'chu'); if (saved) w.localStorage.setItem('akpos_manqr', '1');
     w.confirm = () => true; w.alert = m => errs.push('alert ' + m); w.print = () => { calls.print++; }; w.scrollTo = () => { }; w.matchMedia = () => ({ matches: false, addListener() { }, addEventListener() { } }); w.fetch = () => Promise.reject(new Error('no net'));
     w.Image = NC.Image; const ce = w.document.createElement.bind(w.document); w.document.createElement = (t, o) => t === 'canvas' ? NC.createCanvas(1, 1) : ce(t, o);
@@ -60,41 +60,38 @@ async function page(mode, { paired = true, saved = true, settings = {} } = {}) {
     async () => { const g = await page('ok', { paired: false, saved: false }); console.log('Nối lần đầu và bán hàng');
       g.ev("location.hash='cai-dat'"); await wait(100); ok(g.$('#qrman-box').textContent.includes('Nối màn QR'), 'Cài đặt có nút nối'); g.$('#qrman-box button').click(); await until(() => g.dev.frames.length === 1);
       eq([g.calls.requestPort, g.calls.filters, g.dev.opts.baudRate, g.dev.read()], [1, [{ usbVendorId: 0x483, usbProductId: 0x5740 }], 921600, ''], 'chọn cổng, hiện màn chào'); ok(g.$('#qrman-box').textContent.includes('Đã nối'), 'báo Đã nối'); g.dev.save('chao.png');
-      g.ev("location.hash='ban-hang'"); await wait(100); g.add('A', 2); await until(() => g.dev.frames.length === 2);
-      eq(g.dev.read(), QRPay.initVietQR({ bankBin: '970432', bankNumber: ACC, amount: '300000', purpose: 'HAI SAN THU' }).build(), 'chuyển khoản: quét ra đúng 300.000'); g.dev.save('ma-300.png');
-      eq(g.dev.corners(), [1, 1, 1, 0], 'mã đúng chiều trên màn, không lộn đầu');
-      g.ev("POS.method='cash';drawCart()"); await until(() => g.dev.frames.length === 3); eq(g.dev.read(), '', 'đổi sang tiền mặt: xóa mã');
-      g.ev("POS.method='bank';drawCart()"); await until(() => g.dev.frames.length === 4); eq(amountOf(g.dev.read()), 300000, 'đổi lại chuyển khoản: hiện lại mã');
-      g.ev('checkout(true)'); const im = g.$('#rc-qr'); if (im) im.dispatchEvent(new g.w.Event('load')); await until(() => g.dev.frames.length === 5); await wait(700); const c1 = g.J('DB.invoices[0].code');
-      eq([amountOf(g.dev.read()), g.dev.read().includes(c1), g.J('DB.invoices.length'), g.calls.print, g.dev.frames.length], [300000, true, 1, 1, 5], 'chốt và in: đã in, mã của đơn vừa chốt nằm lại trên màn');
-      g.ev('drawCart()'); await wait(800); eq(g.dev.frames.length, 5, 'chưa làm đơn mới thì mã đứng yên');
-      g.add('B'); await until(() => g.dev.frames.length === 6); eq(amountOf(g.dev.read()), 45000, 'làm tròn 45.500 → 45.000 như trên đơn');
-      g.ev('checkout(false)'); await until(() => amountOf(g.dev.read()) === 45000 && g.dev.read().includes(g.J('DB.invoices[1].code'))); ok(g.dev.read().includes(g.J('DB.invoices[1].code')), 'thanh toán không in: mã có số hóa đơn', g.dev.read());
-      const n = g.dev.frames.length; g.ev('closeModal()'); await wait(800); eq([g.dev.frames.length, amountOf(g.dev.read())], [n, 45000], 'đóng khung QR: mã vẫn nằm lại');
-      g.add('A'); await until(() => amountOf(g.dev.read()) === 150000); eq([amountOf(g.dev.read()), g.dev.read().includes('HAI SAN THU')], [150000, true], 'đơn mới có món: mã cũ được thay');
-      g.ev('resetPOS();drawCart()'); await until(() => g.dev.read() === ''); eq(g.dev.read(), '', 'xóa đơn: về logo, không hiện lại mã cũ');
-      g.add('A'); g.ev("POS.method='cash';POS.paid=null;drawCart();checkout(true)"); await wait(800); eq([g.dev.read(), g.J('DB.invoices.length')], ['', 3], 'đơn tiền mặt: chốt xong là logo');
-      g.add('B'); g.ev('checkout(true)'); await until(() => amountOf(g.dev.read()) === 45000); g.add('A'); g.ev("POS.method='cash';drawCart()"); await until(() => g.dev.read() === ''); eq(g.dev.read(), '', 'đơn mới trả tiền mặt: mã cũ được xóa'); g.ev('resetPOS();drawCart()');
-      console.log('Hai đơn cùng lúc'); g.add('A'); g.ev('newTab()'); g.add('B', 2); await until(() => amountOf(g.dev.read()) === 91000); eq(amountOf(g.dev.read()), 91000, 'hiện mã của đơn đang mở'); g.ev('switchTab(0)'); await until(() => amountOf(g.dev.read()) === 150000); eq(amountOf(g.dev.read()), 150000, 'chuyển đơn: mã đổi theo');
-      g.ev('checkout(true)'); await wait(900); eq([amountOf(g.dev.read()), g.J('POS.cart.length')], [150000, 1], 'chốt đơn 1 khi đơn 2 còn mở: khách 1 vẫn quét được'); g.add('B'); await until(() => amountOf(g.dev.read()) === 136000); eq(amountOf(g.dev.read()), 136000, 'sửa đơn 2: mã đổi sang đơn 2');
-      g.ev('checkout(true)'); await until(() => amountOf(g.dev.read()) === 136000 && g.dev.read().includes(g.J('DB.invoices[DB.invoices.length-1].code'))); ok(g.dev.read().includes(g.J('DB.invoices[DB.invoices.length-1].code')), 'chốt đơn 2: mã của đơn 2', g.dev.read());
+      g.ev("location.hash='ban-hang'"); await wait(100); g.add('A'); await wait(300); g.add('A'); await wait(900); eq([g.dev.frames.length, g.dev.read()], [1, ''], 'đang bấm món: màn để logo, không gửi gì');
+      const last = () => g.J('DB.invoices[DB.invoices.length-1].code'), sell = async a => { const n = g.dev.frames.length; g.ev('checkout(true)'); await until(() => g.dev.frames.length > n); await wait(400); eq([amountOf(g.dev.read()), g.dev.read().includes(last()), g.dev.frames.length], [a, true, n + 1], 'thanh toán và in: hiện mã ' + a + ' của đơn vừa chốt'); };
+      g.ev('checkout(true)'); const im = g.$('#rc-qr'); if (im) im.dispatchEvent(new g.w.Event('load')); await until(() => g.dev.frames.length === 2); await wait(700);
+      eq(g.dev.read(), QRPay.initVietQR({ bankBin: '970432', bankNumber: ACC, amount: '300000', purpose: last() }).build(), 'thanh toán và in: quét ra đúng 300.000 và số hóa đơn'); g.dev.save('ma-300.png');
+      eq(g.dev.corners(), [1, 1, 1, 0], 'mã đúng chiều trên màn, không lộn đầu'); eq([g.J('DB.invoices.length'), g.calls.print, g.dev.frames.length], [1, 1, 2], 'in một lần, gửi đúng một ảnh');
+      g.ev('drawCart()'); await wait(800); eq(g.dev.frames.length, 2, 'chưa làm đơn mới thì mã đứng yên');
+      g.add('B'); await until(() => g.dev.read() === ''); eq([g.dev.read(), g.dev.frames.length], ['', 3], 'bấm món đầu tiên cho đơn sau: về logo'); await sell(45000);
+      g.add('A'); g.ev("POS.method='cash';drawCart()"); await wait(500); g.ev('checkout(true)'); await wait(700); eq([g.dev.read(), g.J('DB.invoices.length')], ['', 3], 'đơn tiền mặt: giữ logo');
+      g.add('B'); g.ev('checkout(false)'); await until(() => g.dev.read().includes(last())); eq(amountOf(g.dev.read()), 45000, 'thanh toán không in: cũng hiện mã'); await wait(500); let n = g.dev.frames.length; g.ev('closeModal()'); await wait(500); eq([g.dev.frames.length, amountOf(g.dev.read())], [n, 45000], 'đóng khung QR trên máy: mã vẫn nằm lại');
+      g.add('A'); g.ev('showQR(150000)'); await until(() => amountOf(g.dev.read()) === 150000); eq(amountOf(g.dev.read()), 150000, 'nút QR trong đơn: hiện mã khi khách trả trước'); g.ev('closeModal()'); await until(() => g.dev.read() === ''); eq(g.dev.read(), '', 'đóng khung: về logo');
+      g.ev('resetPOS();drawCart()'); await wait(300);
+      console.log('Hai đơn cùng lúc'); g.add('A'); g.ev('newTab()'); g.add('B', 2); g.ev('switchTab(0)'); await sell(150000); eq(g.J('POS.cart.length'), 1, 'đơn 2 đang mở mà khách 1 vẫn quét được'); g.add('B'); await until(() => g.dev.read() === ''); eq(g.dev.read(), '', 'bấm món cho đơn 2: về logo'); await sell(136000);
       g.ev('logout()'); await until(() => g.dev.read() === ''); eq(g.dev.read(), '', 'đăng xuất: xóa mã'); eq([g.dev.n, g.errs], [0, []], 'mọi ảnh đủ byte, không lỗi trang'); },
     async () => { const c = NC.createCanvas(384, 237), x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 384, 237); x.fillStyle = '#000'; x.fillRect(100, 60, 184, 117);
       const lg = process.argv[3] ? 'data:image/png;base64,' + fs.readFileSync(process.argv[3]).toString('base64') : c.toDataURL('image/png');
       const g = await page('ok', { settings: { logo: lg } }); await until(() => g.dev.frames.length === 1); const d = g.dev.img(); let den = 0; for (let y = 90; y < 320; y++) for (let k = 0; k < 320; k++) if (!d[(y * 320 + k) * 4]) den++;
       console.log('Màn chào có logo'); ok(den > 3000, 'logo được vẽ', den); g.dev.save('chao-logo.png'); eq(g.errs, [], 'không lỗi trang'); },
     async () => { const g = await page('cham'); console.log('Bấm liên tục khi màn nhận chậm'); await until(() => g.dev.frames.length === 1);
-      g.add('A'); await wait(700); for (let i = 0; i < 12; i++) { g.add('B'); await wait(60); } const want = g.J('cartTotals().total'); await until(() => amountOf(g.dev.read()) === want, 9000);
+      g.add('A'); g.ev('checkout(true)'); for (let i = 0; i < 12; i++) { g.add('B'); await wait(60); } const want = g.J('cartTotals().total'); g.ev('checkout(true)'); await until(() => amountOf(g.dev.read()) === want, 9000);
       eq(amountOf(g.dev.read()), want, 'ảnh cuối đúng số tiền cuối'); ok(g.dev.frames.length <= 4, 'không gửi dồn ảnh', g.dev.frames.length);
-      g.add('B'); await wait(900); g.dev.isOpen = false; g.st.present = false; g.L.disconnect({ target: g.dev }); await wait(100);
-      console.log('Rút dây giữa chừng'); ok(g.$('#qrman-b').textContent.includes('Màn QR mất nối'), 'hiện nút nối lại'); let t = Date.now(); g.ev('checkout(true)'); t = Date.now() - t; ok(t < 400 && g.J('DB.invoices.length') === 1, 'vẫn chốt đơn ngay', t);
-      g.dev.w = null; g.st.present = true; g.L.connect({}); const n = g.dev.frames.length; await until(() => g.dev.frames.length > n, 5000); eq([g.dev.read().includes(g.J('DB.invoices[0].code')), g.$('#qrman-b').innerHTML], [true, ''], 'cắm lại: tự nối, hiện mã đơn vừa chốt, nút biến mất'); eq(g.errs, [], 'không lỗi trang'); },
+      await wait(600); g.add('A'); await wait(200); g.dev.isOpen = false; g.st.present = false; g.L.disconnect({ target: g.dev }); await wait(100);
+      console.log('Rút dây giữa chừng'); ok(g.$('#qrman-b').textContent.includes('Màn QR mất nối'), 'hiện nút nối lại'); let t = Date.now(); g.ev('checkout(true)'); t = Date.now() - t; ok(t < 400 && g.J('DB.invoices.length') === 3, 'vẫn chốt đơn ngay', t);
+      g.dev.w = null; g.st.present = true; g.L.connect({}); const n = g.dev.frames.length; await until(() => g.dev.frames.length > n, 5000); eq([g.dev.read().includes(g.J('DB.invoices[2].code')), g.$('#qrman-b').innerHTML], [true, ''], 'cắm lại: tự nối, hiện mã đơn vừa chốt, nút biến mất'); eq(g.errs, [], 'không lỗi trang'); },
     async () => { const g = await page('cham'); console.log('Thêm món rồi bấm in liền, hộp thoại in làm trang đứng 1,5 giây'); await until(() => g.dev.frames.length === 1);
       g.w.print = () => { g.calls.print++; for (const t = Date.now(); Date.now() - t < 1500;); }; g.add('A'); g.ev('checkout(true)'); await wait(200); g.$('#rc-qr').dispatchEvent(new g.w.Event('load'));
       await until(() => amountOf(g.dev.read()) === 150000, 9000); await wait(1500); eq([amountOf(g.dev.read()), g.dev.read().includes(g.J('DB.invoices[0].code')), g.calls.print, g.dev.n], [150000, true, 1, 0], 'mã hiện đủ và nằm lại'); eq(g.ev('QRMAN.state'), 'on', 'không bị coi là lỗi'); eq(g.errs, [], 'không lỗi trang'); },
     async () => { const g = await page('cham'); console.log('Bán nhanh: thêm một món, 1 giây sau bấm in'); await until(() => g.dev.frames.length === 1); await wait(400);
-      let t = Date.now(); g.add('A'); await until(() => g.dev.writes > 75); t = Date.now() - t; ok(t < 400, 'mã bắt đầu gửi ngay khi có món đầu tiên', t); await wait(1000 - t); g.ev('checkout(true)'); await wait(3500);
-      eq([amountOf(g.dev.read()), g.dev.frames.map((f, i) => amountOf(g.dev.read(i)) || 'logo')], [150000, ['logo', 150000, 150000]], 'không có tấm logo nào chen vào sau khi in'); ok(g.J('QRMAN.log').length > 3, 'có nhật ký'); },
+      g.add('A'); await wait(500); let t = Date.now(); g.ev('checkout(true)'); await until(() => g.dev.writes > 75); t = Date.now() - t; ok(t < 400, 'bấm in là gửi mã ngay', t); await wait(3000);
+      eq([amountOf(g.dev.read()), g.dev.frames.map((f, i) => amountOf(g.dev.read(i)) || 'logo')], [150000, ['logo', 150000]], 'không có tấm logo nào chen vào sau khi in');
+      g.add('B'); await wait(300); g.ev('checkout(true)'); await until(() => amountOf(g.dev.read()) === 45000, 9000); eq(amountOf(g.dev.read()), 45000, 'đơn sau bấm in khi logo còn đang gửi: vẫn ra mã'); ok(g.J('QRMAN.log').length > 3, 'có nhật ký'); },
+    async () => { const g = await page('ok', { giu: 2500 }); console.log('Hết giờ giữ mã (thử với 2,5 giây thay cho 2 phút)'); ok(/HOLD = 120000,/.test(HTML), 'trong app là 120 giây'); await until(() => g.dev.frames.length === 1);
+      g.add('A'); g.ev('checkout(true)'); await until(() => g.dev.frames.length === 2); await wait(1500); eq(amountOf(g.dev.read()), 150000, 'chưa hết giờ: còn mã'); g.add('B'); g.ev('checkout(true)'); await wait(1600); eq(amountOf(g.dev.read()), 45000, 'đơn sau chốt: mã mới, tính lại giờ'); await wait(1500); eq(g.dev.read(), '', 'hết giờ: tự về logo'); eq(g.errs, [], 'không lỗi trang'); },
     async () => { const g = await page('hang'); console.log('Màn treo'); g.add('A'); await wait(1500); let t = Date.now(); g.ev('checkout(true)'); t = Date.now() - t; g.$('#rc-qr').dispatchEvent(new g.w.Event('load')); await wait(600);
       ok(t < 400, 'chốt đơn không chờ màn', t); eq([g.J('DB.invoices.length'), g.calls.print], [1, 1], 'hóa đơn và in bình thường'); await until(() => g.ev('QRMAN.state') === 'err', 20000); eq(g.ev('QRMAN.state'), 'err', 'sau 15 giây báo lỗi màn'); eq(g.errs, [], 'không lỗi trang'); },
     async () => { const g = await page('held'); console.log('Cổng bị cửa sổ khác giữ'); await wait(300); ok(g.$('#qrman-b').textContent.includes('mất nối'), 'hiện nút nối lại'); g.add('A'); g.ev('checkout(true)'); await wait(300); eq([g.J('DB.invoices.length'), g.errs], [1, []], 'vẫn bán được');
