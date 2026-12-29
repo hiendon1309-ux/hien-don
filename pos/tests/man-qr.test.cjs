@@ -10,7 +10,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms)), FRAME = 320 * 480 * 2;
 const until = async (f, ms = 6000) => { for (let t = 0; t < ms; t += 25) { if (f()) return true; await wait(25); } return false; };
 const P = (code, name, price) => ({ id: code, code, name, cat: 'X', unit: 'con', cost: 0, price, price2: 0, stock0: 0, stock: 100, barcode: '', active: true });
 const ACC = '123456789';
-const FX = { v: 1, ledger: 1, catalogVer: 99, firstRun: false, settings: { name: 'HẢI SẢN THỬ', bankBin: 'vpbank', bankAcc: ACC, bankName: 'Nguyễn Văn Thử' }, seq: {}, partners: [], invoices: [], purchases: [], cash: [], checks: [], returns: [],
+const FX = { v: 1, ledger: 1, catalogVer: 99, firstRun: false, settings: { name: 'HẢI SẢN THỬ', bankBin: 'vpbank', bankAcc: ACC, bankName: 'HKD Chợ Hải Sản Anh Khoa' }, seq: {}, partners: [], invoices: [], purchases: [], cash: [], checks: [], returns: [],
   staff: [{ id: 'chu', name: 'Chu', role: 'chu', pin: '61c2ef97', active: true }], products: [P('A', 'Tôm', 150000), P('B', 'Hàu', 45500)] };
 
 // Màn giả: đếm byte như màn thật, giữ ảnh cuối. mode: ok | hang (không nhận) | held (cổng bị giữ) | cham (mỗi ảnh ~1 giây)
@@ -28,7 +28,7 @@ class Dev {
   async close() { this.isOpen = false; this.w = null; }
   img(i = this.frames.length - 1) { const f = this.frames[i], d = new Uint8ClampedArray(320 * 480 * 4); for (let k = 0; k < 320 * 480; k++) { const o = (479 - (k / 320 | 0)) * 320 + k % 320; d[k * 4] = d[k * 4 + 1] = d[k * 4 + 2] = f[o * 2]; d[k * 4 + 3] = 255; } return d; } // màn thật vẽ hàng dưới cùng trước
   // Ô vuông định vị ở bốn góc của mã: đúng chiều thì có ở trên trái, trên phải, dưới trái (jsQR đọc được cả mã bị lật nên phải xem riêng).
-  corners() { const d = this.img(), k = (x, y) => !d[(y * 320 + x) * 4]; let x0 = 320, x1 = 0, y0 = 480, y1 = 0; for (let y = 52; y < 346; y++) for (let x = 0; x < 320; x++) if (k(x, y)) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  corners() { const d = this.img(), k = (x, y) => !d[(y * 320 + x) * 4]; let x0 = 320, x1 = 0, y0 = 480, y1 = 0; for (let y = 0; y < 318; y++) for (let x = 0; x < 320; x++) if (k(x, y)) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
     let m = 0; while (k(x0 + m, y0)) m++; const at = (X, Y) => { for (let i = 0; i < m; i++) if (!k(X + i, Y) || !k(X + i, Y + m - 1) || !k(X, Y + i) || !k(X + m - 1, Y + i)) return 0; return 1; };
     return [at(x0, y0), at(x1 - m + 1, y0), at(x0, y1 - m + 1), at(x1 - m + 1, y1 - m + 1)]; }
   read(i) { if (!this.frames.length) return 'chưa có ảnh'; const r = jsQR(this.img(i), 320, 480); return r ? r.data : ''; }
