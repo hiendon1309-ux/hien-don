@@ -1296,6 +1296,7 @@ function checkout(print) {
   persistDrafts();
   toast('Đã thanh toán ' + inv.code);
   render();
+  if (window.QRMAN) QRMAN.sold(inv);
   if (inv.ei) EI.afterSale(inv, print); else if (print) printInvoice(inv.id);
   // Bấm "Thanh toán & In" thì không hiện mã QR trên màn hình (mã QR vẫn in trên hóa đơn nếu đã bật).
   if (!print && inv.method === 'bank' && inv.paid && DB.settings.bankBin && DB.settings.bankAcc) showQR(inv.paid, inv.code);
@@ -2580,7 +2581,10 @@ const QRMAN = (() => {
   }
 
   /* ---- Cổng COM ---- */
-  let port = null, open = false, busy = false, fails = 0, state = 'none', want = null, shown = '', timer = 0, over = null;
+  let port = null, open = false, busy = false, fails = 0, state = 'none', want = null, shown = '', timer = 0, over = null, hold = null, lastHold = '';
+  // Nhật ký ngắn trong bộ nhớ (60 dòng) để dò lỗi: gõ QRMAN.log trong Console.
+  const log = [], note = m => { log.push(new Date().toTimeString().slice(0, 8) + ' ' + Math.round(performance.now()) + ' ' + m); if (log.length > 60) log.shift(); };
+  const short = f => f.qr ? 'mã ' + f.amount : 'logo';
   // Hết giờ tính theo nhịp, để lúc hộp thoại in làm trang đứng lại thì không bị tính là màn treo.
   const limit = (p, sec) => { let iv; return Promise.race([p, new Promise((_, no) => { let n = 0; iv = setInterval(() => { if (++n > sec * 2) no(new Error('timeout')); }, 500); })]).finally(() => clearInterval(iv)); };
   async function drop() { const p = port; open = false; shown = ''; if (p) try { await limit(p.close(), 3); } catch (e) { } }
@@ -2591,7 +2595,7 @@ const QRMAN = (() => {
     if (!port) { state = 'none'; return false; }
     // Bộ đệm chứa trọn một ảnh: đang gửi mà hộp thoại in hiện ra thì ảnh vẫn đi hết, không bị đứt giữa chừng.
     try { await limit(port.open({ baudRate: 921600, bufferSize: 400000 }), 8); } catch (e) { state = 'held'; port = null; return false; }
-    open = true; shown = ''; await sleep(300); return open;
+    open = true; shown = ''; note('mở cổng'); await sleep(300); return open;
   }
   async function write(b) {
     const w = port.writable.getWriter();
@@ -2608,27 +2612,37 @@ const QRMAN = (() => {
         if (!await ready()) break;
         if (f.key === shown) continue;
         const b = await draw(f); shown = '';
-        await write(b); shown = f.key; fails = 0; state = 'on'; ui(); await sleep(250);
+        note('gửi ' + short(f)); await write(b); note('xong ' + short(f)); shown = f.key; fails = 0; state = 'on'; ui(); await sleep(250);
       }
-    } catch (e) { console.warn('Màn QR:', e); fails++; state = 'err'; await drop(); }
+    } catch (e) { console.warn('Màn QR:', e); note('lỗi ' + e.message); fails++; state = 'err'; await drop(); }
     busy = false; ui();
   }
-  // Màn đang cần hiện gì: mã của đơn đang bán (chuyển khoản), còn lại là màn chào để xóa mã của đơn trước.
+  // Đơn đang mở (rỗng = chưa có món), để biết khi nào người bán bắt đầu làm đơn khác.
+  const sig = () => POS.cart.length ? [tabNo(POS.cur), POS.method, POS.paid, POS.discount, POS.discPct, JSON.stringify(POS.cart)].join('|') : '';
+  // Màn đang cần hiện gì: mã của đơn đang bán (chuyển khoản); vừa chốt đơn chuyển khoản thì giữ mã của đơn đó
+  // tới khi đơn khác có món hoặc thay đổi; còn lại là màn chào.
   function target() {
     const s = DB.settings, idle = { key: 'chao|' + s.name + '|' + (s.logo || '').length, qr: '' };
-    if ($('#lock')) return idle;
+    if ($('#lock')) { hold = null; return idle; }
+    const g = sig(); if (hold && g && g !== hold.sig) hold = null;
     if (over && !$('#modal-root').innerHTML) over = null; // khung mã QR trên máy đã đóng
     let a = 0, info = '';
     if (over) ({ amount: a, info } = over);
+    else if (hold) ({ amount: a, info } = hold);
     else if (POS.cart.length && POS.method === 'bank') { const t = cartTotals(); a = Math.min(t.paid, t.total); }
     const qr = qrText(a, info); return qr ? { key: qr + '|' + s.bankName, qr, amount: a } : idle;
   }
-  function order(force) {
+  const held = () => !!lastHold && shown.startsWith(lastHold); // màn đang còn mã của đơn trước
+  function order(force, now) {
     if (!on()) return; clearTimeout(timer);
     const go = () => { try { want = { ...target(), force }; pump(); } catch (e) { console.warn('Màn QR:', e); } };
-    try { timer = setTimeout(go, force || !target().qr ? 30 : 600); } catch (e) { }
+    try { timer = setTimeout(go, force || now || !target().qr ? 30 : !shown || shown.startsWith('chao|') || held() ? 100 : 500); } catch (e) { }
   }
-  function show(amount, info) { over = { amount, info }; order(true); }
+  function show(amount, info) { over = { amount, info }; order(!(hold && hold.amount === amount && hold.info === info)); }
+  // Vừa chốt đơn: gửi mã ngay, trước khi hộp thoại in làm trang đứng lại.
+  function sold(inv) {
+    try { hold = inv.method === 'bank' && inv.paid > 0 ? { amount: inv.paid, info: inv.code, sig: sig() } : null; lastHold = hold ? qrText(hold.amount, hold.info) : ''; order(false, true); } catch (e) { console.warn('Màn QR:', e); }
+  }
   function unshow() { if (over) { over = null; order(); } }
 
   /* ---- Nút bấm ---- */
@@ -2645,17 +2659,17 @@ const QRMAN = (() => {
   const MSG = { on: 'Đã nối', wait: 'Đang nối…', none: 'Chưa thấy màn, kiểm tra dây USB', held: 'Không mở được cổng: đóng cửa sổ khác đang dùng màn, hoặc rút dây cắm lại', err: 'Gửi ảnh bị lỗi, rút dây cắm lại rồi bấm nối' };
   const badge = () => on() && state !== 'on' && state !== 'wait' ? `<button class="btn sm" style="width:100%" title="${MSG[state]}" onclick="QRMAN.connect()">Màn QR mất nối, bấm để nối lại</button>` : '';
   const box = () => !has() ? '<p class="small mut">Chỉ nối được bằng Chrome trên máy tính.</p>' :
-    `<p class="small mut">Cắm dây USB của màn vào máy này rồi bấm nối. Khi đơn chọn Chuyển khoản, màn tự hiện mã đúng số tiền; chốt đơn xong thì xóa mã. Cài riêng cho từng máy.</p>
+    `<p class="small mut">Cắm dây USB của màn vào máy này rồi bấm nối. Khi đơn chọn Chuyển khoản, màn tự hiện mã đúng số tiền; chốt đơn xong mã vẫn nằm lại tới khi làm đơn mới. Cài riêng cho từng máy.</p>
     ${on() ? `<p><b style="color:var(--${state === 'on' ? 'ok' : 'bad'})">${MSG[state]}</b></p>` : ''}${on() && !(bin(DB.settings.bankBin) && DB.settings.bankAcc) ? '<p style="color:var(--bad)">Chưa có số tài khoản, hoặc mã ngân hàng ở trên chưa đúng.</p>' : ''}
     <div class="row"><button class="btn ${on() && state === 'on' ? '' : 'pri'}" onclick="QRMAN.connect()">${on() ? 'Nối lại màn QR' : 'Nối màn QR'}</button>${on() ? `<button class="btn" onclick="showQR(10000,'THU QR')">Thử hiện mã 10.000 đ</button><button class="btn" onclick="QRMAN.off()">Ngắt</button>` : ''}</div>`;
   function ui() { const a = $('#qrman-b'), b = $('#qrman-box'); if (a) a.innerHTML = badge(); if (b) b.innerHTML = box(); }
   if (has()) {
-    navigator.serial.addEventListener('disconnect', e => { if (e.target === port) { port = null; open = false; shown = ''; state = 'none'; ui(); } });
+    navigator.serial.addEventListener('disconnect', e => { if (e.target === port) { note('rút dây'); port = null; open = false; shown = ''; state = 'none'; ui(); } });
     navigator.serial.addEventListener('connect', () => { fails = 0; setTimeout(() => order(), 1000); });
     // Tự nối lại khi mất kết nối; lỗi 3 lần liền thì thôi, chờ người bấm.
     setInterval(() => { if (on() && !open && !busy && fails < 3 && !document.hidden) order(); }, 15000);
   }
-  return { on, order, show, unshow, connect, off, badge, box, vietqr, qrText, bin, draw, target, get state() { return state; }, get shown() { return shown; } };
+  return { on, order, show, unshow, sold, log, connect, off, badge, box, vietqr, qrText, bin, draw, target, get state() { return state; }, get shown() { return shown; } };
 })();
 window.QRMAN = QRMAN;
 
